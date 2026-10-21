@@ -472,3 +472,11 @@
 - Reason: 把 demo-kb 设为默认生产空间，并把已发布员工手册的 3 个 chunk 写入 Qdrant/ES。
 - Act: ensureDemoDefaultSpace + ensureDemoShowcaseIndex；embed 失败只告警不阻断 API。
 - Verify: go test ./cmd/api; live query “问答工作台只回答什么知识？” 引用 demo-doc-handbook。
+
+
+## 2026-10-21 - 停掉反复 firing 的企业微信告警
+
+- Perceive：4 条告警从 9 月下旬一直 firing。两条是根分区空闲低于 15%/10%，两条是 9 条 `repair_attempts=3` 的失败索引清单。
+- Reason：源对象已不在 MinIO，重置修复次数没有意义。磁盘只靠本项目构建缓存腾不出 15% 空闲，但不碰正在运行的容器。
+- Act：9 条失败清单改为 `retired`。执行 `scripts/reclaim-host-disk.sh --apply`，再删除 0 个容器引用的旧镜像，以及未挂载的 Go/pip 缓存卷。保留本仓库 Dockerfile 仍在用的基础镜像。
+- Verify：`index_manifests` 已无 `failed`；Alertmanager 活动告警为 0；根分区可用空间从 7.2G 到 35G。运行中的 ai-etl 与 openclaw 容器仍在。
