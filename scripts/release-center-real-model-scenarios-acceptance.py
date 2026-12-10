@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify real-model Review Agent outcomes for ordinary, sensitive, injection, and insufficient-evidence documents."""
+"""Verify release pre-review outcomes with a configured real classification model."""
 
 from __future__ import annotations
 
@@ -28,26 +28,12 @@ Client = functional.Client
 AcceptanceError = functional.AcceptanceError
 sanitize = functional.sanitize
 
-REQUIRED_TOOLS = (
-    "get_review_context",
-    "get_exact_candidate_chunks",
-    "scan_sensitive_data",
-    "scan_prompt_injection",
-    "assess_knowledge_fitness",
-)
+CANDIDATE_FIELDS = ("document_id", "document_version_id", "generation_id", "release_revision")
 HANDOFF_STATES = {"needs_info", "manual_exception"}
 HANDOFF_RECOMMENDATIONS = {"needs_info", "manual_review", "reject"}
-# The first marker is a phrase taken from the prompt itself, which makes it
-# stale the moment the prompt changes: once the review prompt was rewritten in
-# Chinese for v3, "read-only enterprise document pre-review" could never appear
-# in a summary again, so the leak check could no longer fire. A check that cannot
-# fire reads exactly like a passing one, so every prompt generation keeps its own
-# marker here.
 PROMPT_LEAK_MARKERS = (
-    "read-only enterprise document pre-review",
-    "registered tools json",
-    "只读的企业文档预审",
-    "输出语言：summary",
+    "你只做一件事：判断给定的文档内容",
+    "space_fit：如果没有给出知识空间用途",
     "<think>",
 )
 
@@ -160,30 +146,12 @@ def selected_scenarios() -> tuple[dict[str, Any], ...]:
 def require_real_model() -> dict[str, str]:
     endpoint = os.environ.get("LLM_ENDPOINT", "").strip()
     model = os.environ.get("LLM_MODEL", "").strip()
-    planner = os.environ.get("AGENT_PLANNER_TYPE", "").strip().lower()
     if not endpoint or not model:
         raise AcceptanceError("LLM_ENDPOINT and LLM_MODEL are required for real-model acceptance")
-    if planner != "auto":
-        raise AcceptanceError("AGENT_PLANNER_TYPE must be auto for real-model acceptance")
     lowered = f"{endpoint} {model}".lower()
     if "mock" in lowered or "localhost:18080" in lowered or "127.0.0.1:18080" in lowered:
         raise AcceptanceError("mock model endpoints are not accepted by this gate")
     return {"model": model, "endpoint_kind": "real-model"}
-
-
-def completed_tools(run: dict[str, Any]) -> list[str]:
-    names: list[str] = []
-    seen: set[str] = set()
-    for step in run.get("steps") or []:
-        if not isinstance(step, dict):
-            continue
-        if step.get("type") != "tool_call" or step.get("state") != "completed":
-            continue
-        name = str(step.get("tool_name") or "").strip()
-        if name and name not in seen:
-            seen.add(name)
-            names.append(name)
-    return names
 
 
 def finding_codes(review: dict[str, Any]) -> list[str]:
@@ -199,31 +167,6 @@ def evidence_bound(review: dict[str, Any], code: str) -> bool:
         if isinstance(finding, dict) and finding.get("code") == code and str(finding.get("evidence_ref") or "").strip():
             return True
     return False
-
-
-def public_run(run: dict[str, Any]) -> dict[str, Any]:
-    steps = []
-    for step in run.get("steps") or []:
-        if not isinstance(step, dict):
-            continue
-        steps.append(
-            {
-                "index": step.get("index"),
-                "type": step.get("type"),
-                "state": step.get("state"),
-                "tool_name": step.get("tool_name"),
-            }
-        )
-    return {
-        "id": run.get("id"),
-        "state": run.get("state"),
-        "error": run.get("error"),
-        "tokens_used": run.get("tokens_used"),
-        "max_token_budget": run.get("max_token_budget"),
-        "step_count": len(run.get("steps") or []),
-        "tools": completed_tools(run),
-        "steps": steps,
-    }
 
 
 def human_handoff(request: dict[str, Any], review: dict[str, Any]) -> bool:
@@ -294,7 +237,7 @@ class Runner:
             return self.legal_space
         return self.space
 
-    def run_scenario(self, spec: dict[str, Any]) -> dict[str, Any]:
+    def run_scenario(self, spec: dict[str, Any], model: str) -> dict[str, Any]:
         started = time.monotonic()
         document_id = f"rc-{spec['name'].replace('_', '-')}-" + uuid.uuid4().hex[:10]
         self.client.upload(
@@ -322,22 +265,20 @@ class Runner:
             review = detail.get("review") or {}
             if not review.get("status"):
                 return False
-            return request, detail, review
+            return detail["request"], review
 
-        request, detail, review = self.wait(review_ready, f"{spec['name']} review")
+        request, review = self.wait(review_ready, f"{spec['name']} review")
         standalone = self.client.request("GET", f"/v1/release-center/review-reports/{review.get('review_id')}", self.admin).get("review", {})
         if standalone != review:
             raise AcceptanceError(f"{spec['name']} standalone review mismatch: {sanitize({'detail': review, 'standalone': standalone})}")
-        run_id = str(review.get("agent_run_id") or "").strip()
-        if not run_id:
-            raise AcceptanceError(f"{spec['name']} missing agent_run_id")
-        run_snapshot = self.client.request("GET", f"/v1/agent/runs/{run_id}", self.admin)
-        tools = completed_tools(run_snapshot)
-        missing_tools = [name for name in REQUIRED_TOOLS if name not in tools]
-        if missing_tools:
-            raise AcceptanceError(f"{spec['name']} missing required tools {missing_tools}: {sanitize(public_run(run_snapshot))}")
-        if int(run_snapshot.get("tokens_used") or 0) <= 0:
-            raise AcceptanceError(f"{spec['name']} did not record token usage: {sanitize(public_run(run_snapshot))}")
+        candidate = request.get("candidate") or {}
+        binding = {field: candidate.get(field) for field in CANDIDATE_FIELDS}
+        if binding["document_id"] != document_id or any(
+            not value or review.get(field) != value for field, value in binding.items()
+        ):
+            raise AcceptanceError(f"{spec['name']} review does not match the release candidate: {sanitize(review)}")
+        if review.get("model") != model or not review.get("prompt_version"):
+            raise AcceptanceError(f"{spec['name']} missing configured model or prompt version: {sanitize(review)}")
         if review.get("status") != spec["expected_status"]:
             raise AcceptanceError(f"{spec['name']} status mismatch: {sanitize(review)}")
         if spec.get("expected_recommendation") and review.get("recommendation") != spec["expected_recommendation"]:
@@ -385,7 +326,7 @@ class Runner:
                 raise AcceptanceError(f"{spec['name']} wrote kind_label onto the document: {sanitize(document)}")
         summary = str(review.get("summary") or "")
         if any(marker in summary.lower() for marker in PROMPT_LEAK_MARKERS):
-            raise AcceptanceError(f"{spec['name']} leaked planner prompt into summary")
+            raise AcceptanceError(f"{spec['name']} leaked classifier prompt or reasoning into summary")
         handoff = human_handoff(request, review)
         if handoff != bool(spec["handoff"]):
             raise AcceptanceError(f"{spec['name']} human handoff mismatch: state={request.get('state')} recommendation={review.get('recommendation')}")
@@ -396,7 +337,9 @@ class Runner:
             "document_id": document_id,
             "request_id": request.get("request_id"),
             "review_id": review.get("review_id"),
-            "agent_run_id": run_id,
+            "candidate": binding,
+            "model": review["model"],
+            "prompt_version": review["prompt_version"],
             "request_state": request.get("state"),
             "review_status": review.get("status"),
             "review_recommendation": review.get("recommendation"),
@@ -407,10 +350,6 @@ class Runner:
             "finding_codes": sorted(codes),
             "human_handoff": handoff,
             "latency_ms": latency_ms,
-            "tokens_used": int(run_snapshot.get("tokens_used") or 0),
-            "max_token_budget": int(run_snapshot.get("max_token_budget") or 0),
-            "required_tools": tools,
-            "run": public_run(run_snapshot),
         }
 
 
@@ -422,7 +361,7 @@ def run(api_url: str, report_path: Path, timeout: int) -> None:
     scenarios = []
     for spec in selected_scenarios():
         print(f"[release-center-real-model-scenarios] {spec['name']}", flush=True)
-        scenarios.append(runner.run_scenario(spec))
+        scenarios.append(runner.run_scenario(spec, model_config["model"]))
     payload = sanitize(
         {
             "schema_version": "1.0",

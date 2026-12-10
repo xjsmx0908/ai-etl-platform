@@ -161,20 +161,64 @@ func clipRunes(value string, max int) string {
 	return string(runes[:max])
 }
 
-var informalDialoguePattern = regexp.MustCompile(`^[^：:]{1,12}[：:][^：:]{1,40}$`)
+var (
+	informalDialoguePattern = regexp.MustCompile(`^([^：:]{1,12})[：:]([^：:]{1,40})$`)
+	// A speaker is a name or nickname. Field labels in formal documents carry
+	// numbering, list or bracket punctuation ("附件1", "二、体检地点",
+	// "（一）本年度工作总结"), so those lines are not dialogue turns.
+	informalSpeakerDisqualifier = regexp.MustCompile(`[0-9０-９、，,.．。()（）\[\]【】《》\s]`)
+	informalAcknowledgement     = regexp.MustCompile(`^(好的|好|收到|嗯+|哈哈+|(?i:ok)|谢谢|没问题|行|可以)`)
+)
+
+const informalEndParticles = "吗呢吧啊呀哈嘛啦哦"
 
 // LooksLikeInformalMaterial reports chat logs and similar informal material
-// that must not be treated as formal knowledge, even if a planner omitted the
-// not_knowledge label.
+// that must not be treated as formal knowledge, even if the classifier
+// omitted the not_knowledge label.
+//
+// OPEN-31: this used to count any three "short label：short value" lines as a
+// chat log. Formal notices are full of exactly that shape -- "抄送：公司董事会",
+// "附件1：组织架构图", "联系电话：…", "体检地点：…" -- so the offline review
+// benchmark saw it overrule the classifier's "usable" on 9-10 of 23 genuine
+// company notices. A chat log differs in who is speaking and how: the speaker
+// is a name, not a numbered field, and at least two different people say
+// something conversational (a question or exclamation, a sentence-final
+// particle, or an acknowledgement like 收到/好的). An FAQ has questions from
+// only one "speaker" (问) and so does not qualify.
 func LooksLikeInformalMaterial(content string) bool {
 	if strings.Contains(content, "聊天记录") || strings.Contains(content, "即时通讯") {
 		return true
 	}
 	turns := 0
+	conversationalSpeakers := map[string]struct{}{}
 	for _, line := range strings.Split(content, "\n") {
-		if informalDialoguePattern.MatchString(strings.TrimSpace(line)) {
-			turns++
+		match := informalDialoguePattern.FindStringSubmatch(strings.TrimSpace(line))
+		if match == nil || informalSpeakerDisqualifier.MatchString(match[1]) {
+			continue
+		}
+		turns++
+		if conversationalTurn(match[2]) {
+			conversationalSpeakers[match[1]] = struct{}{}
 		}
 	}
-	return turns >= 3
+	return turns >= 3 && len(conversationalSpeakers) >= 2
+}
+
+// conversationalTurn reports a message that reads as spoken rather than as a
+// field value. "~" is deliberately not a marker: specifications use it for
+// ranges ("测量范围：10~30000m").
+func conversationalTurn(message string) bool {
+	message = strings.TrimSpace(message)
+	if strings.ContainsAny(message, "？?！!") {
+		return true
+	}
+	core := strings.TrimRight(message, "。.，,；;… ")
+	if core == "" {
+		return false
+	}
+	runes := []rune(core)
+	if strings.ContainsRune(informalEndParticles, runes[len(runes)-1]) {
+		return true
+	}
+	return informalAcknowledgement.MatchString(core)
 }

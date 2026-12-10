@@ -194,11 +194,9 @@ type QueryProgress struct {
 	State   string `json:"state"`
 }
 
-// queryStream lets the SSE handler observe retrieval and generation as they
-// happen. JSON callers pass a zero value and keep the fully buffered path.
+// queryStream publishes progress and screened answer text to the SSE client.
 type queryStream struct {
 	progress func(QueryProgress)
-	sources  func(retrieved []SourceContext)
 	delta    func(text string)
 }
 
@@ -925,20 +923,12 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 	)
 
 	emit("screening", "证据筛选完成", "completed")
-	if stream.sources != nil {
-		stream.sources(sources)
-	}
 	emit("generating", "正在根据证据生成回答…", "running")
 	var ttft time.Duration
 	var answer string
 	var usage llmCallResult
 	if stream.delta != nil {
-		answer, usage, err = s.generateAnswerStreaming(ctx, req.Question, sources, func(text string) {
-			if ttft == 0 {
-				ttft = time.Since(start)
-			}
-			stream.delta(text)
-		})
+		answer, usage, err = s.generateAnswerStreaming(ctx, req.Question, sources, nil)
 	} else {
 		answer, usage, err = s.generateAnswer(ctx, req.Question, sources)
 	}
@@ -947,11 +937,12 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 		return Response{}, fmt.Errorf("%w: %v", ErrGenerationFailed, err)
 	}
 	answer = canonicalizeRefusal(answer)
+	displayedAnswer, citations := separateAnswerCitations(answer, sources)
 
 	// The model may refuse even when candidates passed the gate (rule 2 above).
 	// Return no sources in that case, so a refusal never ships with citations
 	// that could be mistaken for supporting evidence.
-	if answer == NoEvidenceAnswer {
+	if answer == NoEvidenceAnswer || displayedAnswer == "" {
 		emit("refused", "回答缺少可验证证据", "completed")
 		span.SetAttributes(
 			attribute.Bool("llm.refused_for_lack_of_evidence", true),
@@ -966,10 +957,13 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 			Duration:         time.Since(start).String(),
 			Retrieval:        annotateInfo(retrievalInfoFromResult(retrievalResult, candidates, access.Role, allowedPermissions)),
 		}
-		if ttft > 0 {
-			resp.TimeToFirstToken = ttft.String()
-		}
 		return resp, nil
+	}
+
+	sensitiveAnswer := releasecenter.ContainsSensitiveData(answer)
+	if stream.delta != nil && !sensitiveAnswer {
+		ttft = time.Since(start)
+		stream.delta(displayedAnswer)
 	}
 
 	// Post-generation answer verification. The relevance band is ambiguous: on
@@ -1051,7 +1045,7 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 	// refusalReason stays empty on the answering path; it is set below only when
 	// the answer is replaced by a refusal.
 	refusalReason := ""
-	if releasecenter.ContainsSensitiveData(answer) {
+	if sensitiveAnswer {
 		if s.sensitiveAnswerHook != nil {
 			s.sensitiveAnswerHook(ctx, access, answer)
 		}
@@ -1060,17 +1054,18 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 			attribute.Bool("llm.sensitive_answer_blocked", true),
 			attribute.String("refusal.reason", RefusalSensitiveContent),
 		)
-		answer = SensitiveAnswerRefusal
+		displayedAnswer = SensitiveAnswerRefusal
 		refusalReason = RefusalSensitiveContent
 		sources = []SourceContext{}
+		citations = []SourceContext{}
 	}
 
 	resp := Response{
-		Answer:           answer,
+		Answer:           displayedAnswer,
 		RefusalReason:    refusalReason,
 		Sources:          sources,
 		RetrievedSources: sources,
-		Citations:        citationsFromAnswer(answer, sources),
+		Citations:        citations,
 		Duration:         time.Since(start).String(),
 		TokenUsage:       tokenUsage,
 		PromptVersion:    s.promptVersion,
@@ -1094,15 +1089,15 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 		"grounding_checked", groundingChecked,
 		"duration", resp.Duration)
 
-	span.SetAttributes(attribute.Int("answer_len", len(answer)))
+	span.SetAttributes(attribute.Int("answer_len", len(displayedAnswer)))
 
 	return resp, nil
 }
 
 // HandleQueryStreaming serves POST /v1/query with SSE when the client sends
-// Accept: text/event-stream. Retrieval and generation stream incrementally.
-// Grounding still runs before the done event; if it rejects the answer, a
-// replace event overwrites any provisional tokens.
+// Accept: text/event-stream. Progress streams as the query runs. Answer text
+// is released after generation and sensitive-data screening. Grounding runs
+// before the done event and a rejection replaces the provisional answer.
 //
 // Event protocol:
 //
@@ -1160,28 +1155,11 @@ func (s *Service) HandleQueryStreaming(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSSEStatus(QueryProgress{Stage: "preparing", Message: "正在确认检索范围…", State: "running"})
 
-	var streamed strings.Builder
-	sourcesSent := false
-	writeSources := func(retrieved, citations []SourceContext) {
-		sourcesSent = true
-		shown := citations
-		if len(shown) == 0 {
-			shown = retrieved
-		}
-		writeEvent("sources", map[string]any{
-			"sources":           shown,
-			"citations":         citations,
-			"retrieved_sources": retrieved,
-		})
-	}
-
+	var streamed string
 	resp, err := s.ask(r.Context(), req, AccessContext{TenantID: tenantID, UserID: auth.GetUserID(r.Context()), Role: role}, queryStream{
 		progress: writeSSEStatus,
-		sources: func(retrieved []SourceContext) {
-			writeSources(retrieved, nil)
-		},
 		delta: func(text string) {
-			streamed.WriteString(text)
+			streamed = text
 			writeEvent("delta", map[string]string{"text": text})
 		},
 	})
@@ -1207,12 +1185,18 @@ func (s *Service) HandleQueryStreaming(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !sourcesSent {
-		writeSources(resp.RetrievedSources, resp.Citations)
+	shown := resp.Citations
+	if len(shown) == 0 {
+		shown = resp.RetrievedSources
 	}
-	if streamed.Len() == 0 {
+	writeEvent("sources", map[string]any{
+		"sources":           shown,
+		"citations":         resp.Citations,
+		"retrieved_sources": resp.RetrievedSources,
+	})
+	if streamed == "" {
 		writeEvent("delta", map[string]string{"text": resp.Answer})
-	} else if streamed.String() != resp.Answer || isRefusalAnswer(resp.Answer) {
+	} else if streamed != resp.Answer || isRefusalAnswer(resp.Answer) {
 		// A refusal always replaces whatever was streamed: a partially streamed
 		// answer followed by a refusal sentence would read as both at once.
 		writeEvent("replace", map[string]any{

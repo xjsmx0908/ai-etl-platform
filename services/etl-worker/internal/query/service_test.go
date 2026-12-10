@@ -581,22 +581,22 @@ func TestGroundingCheckCoversCandidatesBelowTheOldBandBottom(t *testing.T) {
 	}
 }
 
-func TestHandleQueryStreamingEmitsTokensBeforeGrounding(t *testing.T) {
-	firstDelta := make(chan struct{})
+func writeTestAnswerDeltas(w http.ResponseWriter, deltas []string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	flusher := http.NewResponseController(w)
+	for _, delta := range deltas {
+		payload, _ := json.Marshal(delta)
+		_, _ = fmt.Fprintf(w, "data: {\"choices\":[{\"delta\":{\"content\":%s}}]}\n\n", payload)
+		_ = flusher.Flush()
+	}
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
+}
+
+func TestHandleQueryStreamingEmitsScreenedAnswerBeforeGrounding(t *testing.T) {
+	firstDelta := make(chan string, 1)
 	doneSeen := make(chan struct{})
 	groundingStarted := make(chan struct{})
-	releaseGeneration := make(chan struct{}, 1)
-	releaseGrounding := make(chan struct{}, 1)
-	t.Cleanup(func() {
-		select {
-		case releaseGeneration <- struct{}{}:
-		default:
-		}
-		select {
-		case releaseGrounding <- struct{}{}:
-		default:
-		}
-	})
+	releaseGrounding := make(chan struct{})
 
 	embedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -618,20 +618,18 @@ func TestHandleQueryStreamingEmitsTokensBeforeGrounding(t *testing.T) {
 			default:
 				close(groundingStarted)
 			}
-			<-releaseGrounding
+			select {
+			case <-releaseGrounding:
+			case <-r.Context().Done():
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []map[string]any{{"message": map[string]string{"content": `{"supported": true, "answers_question": true}`}}},
 			})
 			return
 		}
-		w.Header().Set("Content-Type", "text/event-stream")
-		flusher := http.NewResponseController(w)
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"办公用品通过 OA 申领。来源: policy\"}}]}\n\n")
-		_ = flusher.Flush()
-		<-releaseGeneration
-		_, _ = io.WriteString(w, "data: [DONE]\n\n")
-		_ = flusher.Flush()
+		writeTestAnswerDeltas(w, []string{"办公用品通过 OA 申领。\n来", "源: policy、", "invented-policy"})
 	}))
 	defer llmSrv.Close()
 	t.Setenv("LLM_ENDPOINT", llmSrv.URL)
@@ -670,17 +668,20 @@ func TestHandleQueryStreamingEmitsTokensBeforeGrounding(t *testing.T) {
 	go func() {
 		scanner := bufio.NewScanner(resp.Body)
 		event := ""
+		payload := ""
 		for scanner.Scan() {
 			line := scanner.Text()
 			if strings.HasPrefix(line, "event:") {
 				event = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
 			}
+			if strings.HasPrefix(line, "data: ") {
+				payload = strings.TrimPrefix(line, "data: ")
+			}
 			if line == "" {
 				if event == "delta" {
 					select {
-					case <-firstDelta:
+					case firstDelta <- payload:
 					default:
-						close(firstDelta)
 					}
 				}
 				if event == "done" {
@@ -691,31 +692,114 @@ func TestHandleQueryStreamingEmitsTokensBeforeGrounding(t *testing.T) {
 					}
 				}
 				event = ""
+				payload = ""
 			}
 		}
 	}()
 
 	select {
-	case <-firstDelta:
+	case payload := <-firstDelta:
+		if want := `{"text":"办公用品通过 OA 申领。"}`; payload != want {
+			t.Fatalf("first answer event = %s, want %s", payload, want)
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected first answer token before grounding finished")
 	}
 	select {
 	case <-groundingStarted:
-		t.Fatal("grounding started before the first streamed token")
-	default:
-	}
-	releaseGeneration <- struct{}{}
-	select {
-	case <-groundingStarted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected grounding after generation")
 	}
-	releaseGrounding <- struct{}{}
+	close(releaseGrounding)
 	select {
 	case <-doneSeen:
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected streaming query to finish after grounding")
+	}
+}
+
+func TestQueryJSONAndStreamingReturnScreenedAnswers(t *testing.T) {
+	tests := []struct {
+		name          string
+		deltas        []string
+		answer        string
+		refusalReason string
+		citedID       string
+	}{
+		{
+			name:    "only retrieved document IDs are cited",
+			deltas:  []string{"办公用品通过 OA 申领。\n来", "源：policy、", "invented-policy"},
+			answer:  "办公用品通过 OA 申领。",
+			citedID: "policy",
+		},
+		{
+			name:          "a sensitive answer split across deltas is blocked",
+			deltas:        []string{"运维手册写着默认密", "码为 Example", "42。\n来源: policy"},
+			answer:        SensitiveAnswerRefusal,
+			refusalReason: RefusalSensitiveContent,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			const evidence = "办公用品通过 OA 申领。"
+			fixture := newQueryFixture(t, queryFixtureOptions{
+				points:       `{"score":0.95,"payload":{"chunk_id":"policy-1","doc_id":"policy","content":"` + evidence + `","tenant_id":"tenant-a"}}`,
+				answer:       strings.Join(test.deltas, ""),
+				answerDeltas: test.deltas,
+			})
+			const question = "办公用品怎么领"
+			jsonResponse := fixture.ask(t, question)
+			req := httptest.NewRequest(http.MethodPost, "/v1/query", strings.NewReader(`{"question":"`+question+`","top_k":5}`))
+			ctx := context.WithValue(req.Context(), auth.CtxTenantID, "tenant-a")
+			ctx = context.WithValue(ctx, auth.CtxPermission, "admin")
+			writer := httptest.NewRecorder()
+			fixture.svc.HandleQueryStreaming(writer, req.WithContext(ctx))
+
+			var streamAnswer strings.Builder
+			var streamResponse Response
+			for _, event := range strings.Split(writer.Body.String(), "\n\n") {
+				switch {
+				case strings.HasPrefix(event, "event: delta\ndata: "):
+					var delta struct {
+						Text string `json:"text"`
+					}
+					payload := strings.TrimPrefix(event, "event: delta\ndata: ")
+					if err := json.Unmarshal([]byte(payload), &delta); err != nil {
+						t.Fatalf("decode delta: %v", err)
+					}
+					streamAnswer.WriteString(delta.Text)
+				case strings.HasPrefix(event, "event: done\ndata: "):
+					payload := strings.TrimPrefix(event, "event: done\ndata: ")
+					if err := json.Unmarshal([]byte(payload), &streamResponse); err != nil {
+						t.Fatalf("decode done: %v", err)
+					}
+				}
+			}
+			if streamAnswer.String() != test.answer {
+				t.Fatalf("concatenated SSE deltas = %q, want %q", streamAnswer.String(), test.answer)
+			}
+			body := writer.Body.String()
+			for _, text := range []string{"event: replace", "invented-policy", "Example", "42。", "来源"} {
+				if strings.Contains(body, text) {
+					t.Fatalf("SSE emitted unverified content %q: %s", text, body)
+				}
+			}
+			if test.refusalReason == RefusalSensitiveContent && strings.Contains(body, evidence) {
+				t.Fatalf("SSE exposed evidence for a refused answer: %s", body)
+			}
+			for _, response := range []Response{jsonResponse, streamResponse} {
+				if response.Answer != test.answer || response.RefusalReason != test.refusalReason {
+					t.Fatalf("answer = %q, refusal = %q, want %q and %q", response.Answer, response.RefusalReason, test.answer, test.refusalReason)
+				}
+				if test.citedID == "" {
+					if len(response.Citations) != 0 || len(response.RetrievedSources) != 0 {
+						t.Fatalf("refusal returned citations or evidence: %+v", response)
+					}
+				} else if len(response.Citations) != 1 || response.Citations[0].DocID != test.citedID {
+					t.Fatalf("citations = %+v, want %q", response.Citations, test.citedID)
+				}
+			}
+		})
 	}
 }
 
@@ -1469,6 +1553,7 @@ func (o *recordingQueryObserver) snapshot(t *testing.T) (recordedQueryOutcome, [
 type queryFixtureOptions struct {
 	points       string
 	answer       string
+	answerDeltas []string
 	grounding    bool
 	minRelevance float64
 	catalog      *knowledgecatalog.Catalog
@@ -1509,6 +1594,10 @@ func newQueryFixture(t *testing.T, opts queryFixtureOptions) *queryFixture {
 	llmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		llmCalls.Add(1)
 		body, _ := io.ReadAll(r.Body)
+		if opts.answerDeltas != nil && strings.Contains(string(body), `"stream":true`) {
+			writeTestAnswerDeltas(w, opts.answerDeltas)
+			return
+		}
 		content := answer
 		if opts.grounding && strings.Contains(string(body), "回答：") {
 			content = `{"supported":true,"answers_question":false}`

@@ -1,0 +1,8 @@
+services:
+  etl-worker:
+    ports: !reset []
+  release-model:
+    image: python:3.12-alpine
+    command: ["python", "-u", "/mock-openai-server.py", "--dim", "${EMBED_DIMENSION}", "--release-fitness"]
+    volumes:
+      - ./scripts/mock-openai-server.py:/mock-openai-server.py:ro

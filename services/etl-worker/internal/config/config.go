@@ -192,10 +192,7 @@ type Config struct {
 	AgentPlannerTimeout       time.Duration
 	AgentPlannerMaxTokens     int
 	AgentReviewMaxTokenBudget int64
-	// AgentReviewMaxAttempts bounds the durable review runs started for one
-	// exact candidate. 1 disables retries (a failed review is final, the
-	// historical behaviour); higher values let a transient planner failure be
-	// retried with a fresh run instead of replaying the recorded error.
+	// AgentReviewMaxAttempts bounds classification attempts per pre-review.
 	AgentReviewMaxAttempts int
 	ReleaseReviewTTL       time.Duration
 	ReleaseReviewRetention time.Duration

@@ -110,3 +110,44 @@ func TestEvaluateKnowledgeFitnessBlocksInformalMaterialEvenWhenPlannerSaysUsable
 		t.Fatalf("informal material must not publish as usable knowledge: %+v", result)
 	}
 }
+
+// OPEN-31: real chat logs are still recognised without the 聊天记录 keyword.
+func TestLooksLikeInformalMaterialRecognisesChatWithoutKeyword(t *testing.T) {
+	cases := map[string]string{
+		"three-person chat": "张三：晚上团建去哪吃？\n李四：随便，烧烤吧。\n王五：行，那我订位置。",
+		"two-person chat":   "小王：方案发你了\n小李：收到\n小王：看完给我回个话哈\n小李：好的",
+		"group replies":     "组长：明天九点开会，别迟到！\n张三：收到\n李四：好的\n王五：收到",
+	}
+	for name, content := range cases {
+		if !LooksLikeInformalMaterial(content) {
+			t.Fatalf("%s should be recognised as informal material", name)
+		}
+	}
+}
+
+func TestLooksLikeInformalMaterialAcceptsFormalLabelValueLines(t *testing.T) {
+	cases := map[string]string{
+		"notice footer":       "工作联系人：\n联系电话：19900000000\n联系电话：19800000000\n附件：1.《年度工作总结》\n抄送：行政办公室",
+		"attachments":         "附件1：组织架构图\n附件2：岗位职责表\n抄送：行政办公室、财务部",
+		"numbered items":      "二、体检地点：示例体检中心\n四、体检项目：详见附件2—体检项目明细。\nALT:丙氨酸转移酶\nAST：门冬氨酸转移酶",
+		"faq":                 "问：借书证丢了怎么办？\n答：到服务台挂失。\n问：补办要多久？\n答：一般十个工作日。",
+		"specification table": "测量范围：10~30000m\n温度测量范围：-40~60℃\n湿度测量范围：0~100%RH",
+	}
+	for name, content := range cases {
+		if LooksLikeInformalMaterial(content) {
+			t.Fatalf("%s must not be treated as a chat log", name)
+		}
+	}
+}
+
+func TestEvaluateKnowledgeFitnessKeepsFormalNoticeUsable(t *testing.T) {
+	result := EvaluateKnowledgeFitness(FitnessInput{
+		KnowledgeUsable: KnowledgeUseUsable,
+		EvidenceRefs:    []string{"chunk-1"},
+		ChunkIDs:        []string{"chunk-1"},
+		Content:         "年度工作总结通知\n联系电话：19900000000\n联系电话：19800000000\n附件：工作总结模板\n抄送：行政办公室",
+	})
+	if result.KnowledgeUsable != KnowledgeUseUsable || result.Recommendation != "publish" {
+		t.Fatalf("a formal notice must keep the classifier's usable verdict: %+v", result)
+	}
+}

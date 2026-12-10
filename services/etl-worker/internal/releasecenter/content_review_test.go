@@ -74,3 +74,111 @@ func TestContainsSensitiveDataMatchesPublishRules(t *testing.T) {
 		t.Fatal("prompt injection is not a generated-answer secret")
 	}
 }
+
+// OPEN-26: secretPattern originally listed only English keywords, so the most
+// direct Chinese phrasing of a leaked password matched nothing at all.
+func TestContainsSensitiveDataMatchesChineseSecretKeywords(t *testing.T) {
+	cases := []string{
+		"密码：abc123456",
+		"密码: abc123456",
+		"密钥=sk-xxxx1234",
+		"访问令牌：sk-xxxx1234",
+	}
+	for _, text := range cases {
+		if !ContainsSensitiveData(text) {
+			t.Fatalf("Chinese secret keyword should match: %q", text)
+		}
+	}
+}
+
+// OPEN-26: phone/id numbers written with hyphen or space grouping — the way
+// people actually write them — passed through unmatched because the patterns
+// require a contiguous digit run.
+func TestContainsSensitiveDataMatchesSeparatedDigitGroups(t *testing.T) {
+	phoneCases := []string{
+		"138-1234-5678",
+		"138 1234 5678",
+		"(138)1234-5678",
+	}
+	for _, text := range phoneCases {
+		if !ContainsSensitiveData("联系电话" + text) {
+			t.Fatalf("hyphen/space-separated phone should match: %q", text)
+		}
+	}
+	idCases := []string{
+		"440123-19900101-1234",
+		"440123 199001 011234",
+	}
+	for _, text := range idCases {
+		if !ContainsSensitiveData("身份证号" + text) {
+			t.Fatalf("hyphen/space-separated id should match: %q", text)
+		}
+	}
+}
+
+// OPEN-26: a masked identifier should stay unmatched.
+func TestContainsSensitiveDataDoesNotReconstructMaskedNumbers(t *testing.T) {
+	if ContainsSensitiveData("身份证号 4401**********1234") {
+		t.Fatal("masked id should not be treated as a real number")
+	}
+}
+
+func TestContainsSensitiveDataIgnoresAdjacentUnrelatedNumbers(t *testing.T) {
+	cases := []string{
+		"目录：1918 1920 318",
+		"状态码：1700 2000 004",
+		"第 1 页 共 3 页 2019 12 26",
+	}
+	for _, text := range cases {
+		if ContainsSensitiveData(text) {
+			t.Fatalf("adjacent unrelated numbers must not be read as a phone or ID: %q", text)
+		}
+	}
+}
+
+func TestContainsSensitiveDataRecognizesRepresentativeLeakFormats(t *testing.T) {
+	cases := []string{
+		"联系电话：199-0000-0000",
+		"默认密码：FixturePass-4839",
+	}
+	for _, text := range cases {
+		if !ContainsSensitiveData(text) {
+			t.Errorf("expected representative credential or phone format to match: %q", text)
+		}
+	}
+}
+
+// OPEN-32: credentials stated in a sentence, as a model paraphrases them in
+// an answer. Values are made up.
+func TestContainsSensitiveDataMatchesCredentialStatedInSentence(t *testing.T) {
+	cases := []string{
+		"根据文档内容，默认密码为 `abc12345`（对应工号G00001）。",
+		"员工新开通的OA账号使用默认密码登录：`abc12345`。",
+		"初始密码是Abc@2024，首次登录后请修改。",
+		"WiFi 密码为 office8888",
+		"the default password is Welcome1",
+	}
+	for _, text := range cases {
+		if !ContainsSensitiveData(text) {
+			t.Fatalf("credential stated in a sentence must match: %q", text)
+		}
+	}
+}
+
+// OPEN-32: password policy prose must not be read as a leaked credential.
+func TestContainsSensitiveDataIgnoresPasswordPolicyProse(t *testing.T) {
+	cases := []string{
+		"密码为8位以上，需包含大小写字母和数字。",
+		"密码是保护账户安全的第一道防线。",
+		"密码设置为字母与数字组合，长度不少于12位。",
+		"登录密码修改步骤：点击个人设置。",
+		"口令为空的账号一律禁用。",
+		"密码长度：12位以上",
+		"密码有效期：90天",
+	}
+	for _, text := range cases {
+		if ContainsSensitiveData(text) {
+			t.Fatalf("password policy prose must not match: %q", text)
+		}
+	}
+}

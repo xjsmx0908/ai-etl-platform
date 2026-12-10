@@ -14,7 +14,6 @@ import (
 const (
 	documentPublicationWorkflow = "document_publication"
 	governanceTaskPrefix        = documentPublicationWorkflow + ":"
-	documentReviewTaskPrefix    = "document_review:"
 	assessPublicationToolName   = "assess_document_publication"
 	publishDocumentToolName     = "publish_document"
 )
@@ -135,14 +134,6 @@ func (p routingPlanner) Plan(ctx context.Context, run agent.Run) (agent.PlanDeci
 		return p.governance.Plan(ctx, run)
 	}
 	return p.fallback.Plan(ctx, run)
-}
-
-func reviewDocumentID(task string) (string, bool) {
-	if !strings.HasPrefix(task, documentReviewTaskPrefix) {
-		return "", false
-	}
-	docID := strings.TrimSpace(strings.TrimPrefix(task, documentReviewTaskPrefix))
-	return docID, docID != ""
 }
 
 func governanceDocumentID(task string) (string, bool) {

@@ -66,21 +66,16 @@ Agent 预审业务矩阵（独立隔离栈，验证文档属性到审批终态�
 bash scripts/release-center-functional-acceptance.sh
 ```
 
-隔离栈当前执行 13 个真实业务场景：普通单审、机密双审、机密敏感双审、
-Agent 状态依赖故障与两票人工例外、internal 敏感阻断、提示词注入阻断、
-确定性门禁、版本替换失效与旧 finding 隔离、拒绝终态、双租户隔离、
-用途匹配可发布、知识空间不适配、不能作为正式知识。故障场景
-只通过 Compose 控制面停止并恢复隔离栈 `redis-state`；业务输入和结果仍通过认证
-HTTP API 写入及观察，不向生产服务加入测试端点或测试模式。
+隔离栈执行 15 个业务场景，覆盖普通单审、机密双审、机密敏感双审、模型不可用与
+两票人工例外、模型响应不完整、internal 敏感阻断、提示词注入阻断、确定性门禁、
+版本替换失效与旧 finding 隔离、拒绝终态、双租户隔离、用途匹配、空间不适配、
+材料不能作为正式知识，以及报告过期后自动重审。
 
-对 `redis-state` 的探活**必须带认证**。该服务用 `--requirepass` 启动（口令来自
-`redis_password` secret），而不带认证的 `redis-cli ping` 会打印
-`NOAUTH Authentication required.` 并**以退出码 0 结束** —— 探活因此既不成功也不失败，
-只会一直等到超时，把一个健康的服务报成「redis-state did not recover」，并让矩阵在
-第 4 个场景就中止。两个验收脚本统一从 `release-center-functional-acceptance.py` 的
-`redis_exec_command()` 取命令，由它照容器自身 healthcheck 的写法在容器内读 secret
-（`REDISCLI_AUTH=$(tr -d '\r\n' < /run/secrets/redis_password)`），
-不在宿主上再存一份口令。回归断言见 `scripts/tests/test_release_center_functional_acceptance.py`。
+模型不可用场景通过 Compose 停止并恢复隔离栈 `release-model`。过期场景将
+`RELEASE_REVIEW_TTL` 设为 45 秒，暂停过期后发起的模型分类，验证审批返回 409、
+请求为 `needs_info` 且原报告为 `expired`。恢复分类后，验证同一请求及精确候选关联
+新报告，原过期报告与已发布、已拒绝报告仍可查询。文档上传、审批和证据查询均通过认证 HTTP API。
+报告默认保存在 `artifacts/release-center-functional-acceptance/`。
 
 Token 预算专项验收（真实模型、独立隔离栈）:
 
@@ -88,25 +83,22 @@ Token 预算专项验收（真实模型、独立隔离栈）:
 bash scripts/release-center-token-budget-acceptance.sh
 ```
 
-Review Agent 部署恢复专项验收（隔离栈 Redis/Compose 故障）:
+该专项配置真实 `LLM_ENDPOINT`/`LLM_MODEL` 和较低的 `AGENT_REVIEW_MAX_TOKEN_BUDGET`，
+通过 HTTP 上传受管文档。预审报告必须为 `failed`、风险为 `high`、建议为 `manual_review`，
+摘要须含 `token_budget_exceeded`，发布请求须进入 `manual_exception`。独立报告接口须返回
+与请求详情一致的报告。报告保存在 `artifacts/release-center-token-budget-acceptance/`。
+
+Review Agent 部署恢复专项验收（隔离栈 Query API 中断）:
 
 ```bash
 bash scripts/release-center-review-recovery-acceptance.sh
 ```
 
-该专项强制 `AGENT_PLANNER_TYPE=auto` 和显式真实 `LLM_ENDPOINT`/`LLM_MODEL`，通过公共
-HTTP 上传受管文档并观察发布请求、只读 review report 和 Agent Run。验收必须证明累计
-`tokens_used` 超过 `max_token_budget` 时 Run 以 `token_budget_exceeded` 失败、请求进入
-`manual_exception`、报告建议 `manual_review` 且每个 Planner step 的 usage 可加总回 Run
-累计值。报告默认保存在 `artifacts/release-center-token-budget-acceptance/`，内容经过
-凭据和敏感字段脱敏。
-
-恢复专项在隔离栈中用可暂停的 Review Planner 替身制造“已持久化至少一个工具步骤”的窗口，
-然后通过 Compose 控制面 `kill query-api` 并停止/恢复 `redis-state`。业务输入和终态仍通过
-认证 HTTP 观察。验收必须证明恢复后仍是同一条 Review Run、首个工具步骤的幂等键不变、
-五个只读工具不重复执行，并且最终进入可审批状态。报告默认保存在
-`artifacts/release-center-review-recovery-acceptance/`，不得写入文档正文、完整 prompt
-或凭据。该门禁验证崩溃恢复，不替代真实模型场景验收。
+恢复专项在隔离栈中暂停首次模型分类，通过认证 HTTP 确认还没有审批请求，再执行
+`docker compose kill query-api`。放行分类并启动 Query API 后，验证只生成一条
+`approval_pending` 请求，且同一精确候选关联 `completed`、建议为 `publish` 的报告。
+报告保存在 `artifacts/release-center-review-recovery-acceptance/`，记录请求及报告标识和
+状态，不写入文档正文、完整 prompt 或凭据。
 
 真实模型场景验收（独立隔离栈）:
 
@@ -114,15 +106,12 @@ HTTP 上传受管文档并观察发布请求、只读 review report 和 Agent Ru
 bash scripts/release-center-real-model-scenarios-acceptance.sh
 ```
 
-该专项强制 `AGENT_PLANNER_TYPE=auto` 和显式真实 `LLM_ENDPOINT`/`LLM_MODEL`，通过公共
-HTTP 上传七类受管文档：普通、敏感信息、提示词注入、证据不足、用途匹配、空间不适配、
-不能作为正式知识。验收必须证明真实模型完成五个只读工具（含 `assess_knowledge_fitness`），
-记录延迟和累计 token，并且：普通文档在未填用途时进入 `approval_pending`/`publish` 且
-`space_fit` 为空；敏感信息和提示词注入保留带 chunk 引用的确定性 finding 并转 `needs_info`；
-占位/证据不足文档不得建议 `publish`；用途匹配材料可建议 `publish`；放错空间或不能当知识用
-的材料不得建议 `publish`，类型备注不得写入文档。报告默认保存在
-`artifacts/release-center-real-model-scenarios-acceptance/`，不得写入文档正文、完整 prompt
-或凭据。
+该专项配置真实 `LLM_ENDPOINT`/`LLM_MODEL`，通过 HTTP 上传七类受管文档，检查报告绑定的候选、
+模型和 Prompt 版本并记录延迟。用途为空的普通文档进入 `approval_pending`，建议为 `publish`，
+`space_fit` 为空。敏感信息、提示词注入和证据不足须保留带 chunk 引用的规则 finding 并转
+`needs_info`。用途匹配材料可建议 `publish`。放错空间或不能作为正式知识的材料进入人工处理，
+材料类型备注只保留在预审报告内。报告保存在 `artifacts/release-center-real-model-scenarios-acceptance/`。
+分类尝试次数和用量可按文档 ID 从 Query API 的 `release fitness classification` 日志查询。
 
 生产适配器不会自然生成的上游异常证据由真实 HTTP handler 功能测试覆盖：
 
@@ -132,14 +121,6 @@ docker run --rm \
   golang:1.25-alpine \
   sh -c 'go test ./cmd/api -run "TestReleaseCenterHTTP" -count=1'
 ```
-
-Review Agent 重启/幂等代码路径由 `internal/agentapi` 的
-`TestAutonomousReviewResumesPersistedRunWithoutDuplicatingSteps` 覆盖：先持久化
-一个已完成的 review tool step，再由新的 Service/Orchestrator 通过生产预审入口自动继续同一 Run，验证 Run ID、
-观察证据、工具顺序和稳定幂等键不变，不新建第二条预审链。
-同一专项还验证 `TestAutonomousReviewRejectsCandidateDriftDuringResume`：恢复期间
-generation/version 改变时必须 fail-closed，不能切换到新候选继续审查。
-部署故障证据必须另外运行 `scripts/release-center-review-recovery-acceptance.sh`，不能只靠这些单测关闭 R1。
 
 该层注入 error、显式 `failed/error`、缺失 status、非法 recommendation/risk，
 并验证 internal high-risk 双管理员策略和请求发起人自审拒绝。它使用生产 HTTP

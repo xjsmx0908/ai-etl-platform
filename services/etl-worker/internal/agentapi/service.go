@@ -14,12 +14,8 @@ import (
 	"ai-etl-pipeline/internal/agent"
 	"ai-etl-pipeline/internal/auth"
 	"ai-etl-pipeline/internal/config"
-	"ai-etl-pipeline/internal/docstore"
 	"ai-etl-pipeline/internal/model"
-	"ai-etl-pipeline/internal/publicationworkflow"
 	"ai-etl-pipeline/internal/query"
-	"ai-etl-pipeline/internal/releasecenter"
-	"ai-etl-pipeline/internal/store"
 )
 
 const (
@@ -40,28 +36,26 @@ type Observer interface {
 	RecordAgentApprovalDecision(decision agent.ApprovalStatus, toolName string)
 }
 
-// Service owns the HTTP adapter for Agent runs.
+// Service owns the HTTP adapter for Agent runs. Release-center pre-review no
+// longer runs through this orchestrator -- see SimpleReviewer in
+// simple_review.go and OPEN-30 for why -- so this struct no longer carries
+// review-specific fields.
 type Service struct {
-	orchestrator       *agent.Orchestrator
-	reviewOrchestrator *agent.Orchestrator
-	reviewWorkflow     PublicationWorkflow
-	reviewModel        string
-	reviewMaxAttempts  int
-	store              agent.Store
-	approvalStore      agent.ApprovalStore
-	observer           Observer
-	closers            []io.Closer
+	orchestrator  *agent.Orchestrator
+	store         agent.Store
+	approvalStore agent.ApprovalStore
+	observer      Observer
+	closers       []io.Closer
 }
 
-// Dependencies are optional durable adapters used by bounded production workflows.
+// Dependencies are optional durable adapters used by bounded production
+// workflows. ReviewDocuments/ReviewChunks/ReviewSpaces moved out: release-
+// center pre-review is now wired directly to SimpleReviewer by its caller
+// (cmd/api/main.go), not through this Service, since it no longer runs on
+// this Service's Agent orchestrator.
 type Dependencies struct {
 	ApprovalStore       agent.ApprovalStore
 	PublicationWorkflow PublicationWorkflow
-	ReviewDocuments     docstore.Store
-	ReviewChunks        interface {
-		ListChunksByDoc(context.Context, string, string, []string) ([]store.StoredChunk, error)
-	}
-	ReviewSpaces reviewSpaceReader
 }
 
 type createRunRequest struct {
@@ -177,116 +171,12 @@ func NewServiceWithDependencies(cfg config.Config, qs QueryService, taskStatusSt
 		return nil, err
 	}
 	service := &Service{orchestrator: orchestrator, store: store, approvalStore: approvalStore, observer: observerOrNoop(observer), closers: closers}
-	if dependencies.PublicationWorkflow != nil && dependencies.ReviewDocuments != nil && dependencies.ReviewChunks != nil {
-		reviewRegistry := agent.NewRegistry()
-		if err := registerReviewTools(reviewRegistry, dependencies.PublicationWorkflow, dependencies.ReviewDocuments, dependencies.ReviewChunks, store, dependencies.ReviewSpaces); err != nil {
-			closeAll(closers)
-			return nil, err
-		}
-		reviewPlanner, err := newReviewPlanner(cfg, reviewRegistry)
-		if err != nil {
-			closeAll(closers)
-			return nil, err
-		}
-		reviewOrchestrator, err := agent.NewOrchestrator(store, lockManager, reviewRegistry, reviewPlanner, agent.Options{
-			NodeID: cfg.AgentNodeID + "-review", MaxSteps: cfg.AgentMaxSteps, LockTTL: cfg.AgentLockTTL,
-			MaxTokenBudget: cfg.AgentReviewMaxTokenBudget,
-			RunTimeout:     cfg.AgentRunTimeout, ApprovalTimeout: cfg.AgentApprovalTimeout, Authorizer: agent.StaticAuthorizer{},
-		})
-		if err != nil {
-			closeAll(closers)
-			return nil, err
-		}
-		service.reviewOrchestrator = reviewOrchestrator
-		service.reviewWorkflow = dependencies.PublicationWorkflow
-		service.reviewMaxAttempts = cfg.AgentReviewMaxAttempts
-		if cfg.AgentPlannerType != config.AgentPlannerRule {
-			service.reviewModel = configuredReviewModel()
-		}
-	}
+	// Release-center pre-review no longer runs on a second Agent orchestrator
+	// here -- see SimpleReviewer (simple_review.go) and OPEN-30. Its caller
+	// (cmd/api/main.go) constructs SimpleReviewer directly from the same
+	// document/chunk/space readers this Service used to receive via
+	// Dependencies.ReviewDocuments/ReviewChunks/ReviewSpaces.
 	return service, nil
-}
-
-// ReviewPublicationReport runs the autonomous, read-only review Agent and
-// returns its validated business report.
-func (s *Service) ReviewPublicationReport(ctx context.Context, actor agent.Actor, documentID string) (releasecenter.AgentReview, error) {
-	if s == nil || s.reviewOrchestrator == nil {
-		return releasecenter.AgentReview{}, fmt.Errorf("review agent is not configured")
-	}
-	if s.reviewWorkflow == nil {
-		return releasecenter.AgentReview{}, fmt.Errorf("review publication workflow is not configured")
-	}
-	documentID = strings.TrimSpace(documentID)
-	assessment, err := s.reviewWorkflow.Assess(ctx, publicationworkflow.Actor{TenantID: actor.TenantID, UserID: actor.UserID, Role: actor.Role}, documentID)
-	if err != nil {
-		return releasecenter.AgentReview{}, err
-	}
-	if !assessment.Ready || assessment.Candidate == nil {
-		return releasecenter.AgentReview{}, publicationworkflow.ErrNotReady
-	}
-	candidate := *assessment.Candidate
-	task := documentReviewTaskPrefix + documentID
-	memory := map[string]interface{}{"review_candidate": structMap(candidate), reviewModelMemoryKey: s.reviewModel}
-	maxAttempts := s.reviewMaxAttempts
-	if maxAttempts < 1 {
-		maxAttempts = defaultReviewMaxAttempts
-	}
-	var run agent.Run
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		// Each attempt has its own durable run, so a run that already failed is
-		// left untouched as evidence and the next attempt starts from scratch.
-		// Resuming a failed run instead would replay the recorded error verbatim:
-		// terminalState() short-circuits ExecuteNext, so no planner call would
-		// ever happen and the review could never recover from a transient
-		// failure. On the last attempt the recorded failure is the answer.
-		current, startErr := s.reviewOrchestrator.StartOrResume(ctx, actor, reviewRunID(actor.TenantID, candidate, reviewPromptVersion, attempt, s.reviewModel), task, memory)
-		if startErr != nil {
-			return releasecenter.AgentReview{}, startErr
-		}
-		run = current
-		if run.State != agent.StateFailed || attempt == maxAttempts {
-			break
-		}
-	}
-	return s.resumePublicationReview(ctx, actor, run.ID)
-}
-
-// ResumePublicationReport continues a previously persisted Review Agent run.
-// It is used after a worker restart or lock handoff and never creates a new
-// run, preserving the existing observations and idempotency keys.
-func (s *Service) ResumePublicationReport(ctx context.Context, actor agent.Actor, runID string) (releasecenter.AgentReview, error) {
-	if s == nil || s.reviewOrchestrator == nil {
-		return releasecenter.AgentReview{}, fmt.Errorf("review agent is not configured")
-	}
-	return s.resumePublicationReview(ctx, actor, strings.TrimSpace(runID))
-}
-
-func (s *Service) resumePublicationReview(ctx context.Context, actor agent.Actor, runID string) (releasecenter.AgentReview, error) {
-	if strings.TrimSpace(runID) == "" {
-		return releasecenter.AgentReview{}, fmt.Errorf("review run id is required")
-	}
-	run, err := s.reviewOrchestrator.RunToCompletion(ctx, runID, actor)
-	if err != nil {
-		return releasecenter.AgentReview{RunID: run.ID, Status: "failed", Recommendation: "manual_review", RiskLevel: releasecenter.RiskHigh, Summary: err.Error()}, nil
-	}
-	if run.State != agent.StateCompleted {
-		return releasecenter.AgentReview{RunID: run.ID, Status: "failed", Recommendation: "manual_review", RiskLevel: releasecenter.RiskHigh, Summary: run.Error}, nil
-	}
-	var report releasecenter.AgentReview
-	if err := json.Unmarshal([]byte(run.Final), &report); err != nil {
-		return releasecenter.AgentReview{RunID: run.ID, Status: "failed", Recommendation: "manual_review", RiskLevel: releasecenter.RiskHigh, Summary: "invalid review report: " + err.Error()}, nil
-	}
-	report, candidate, err := validateAutonomousReview(run, report)
-	if err != nil {
-		return releasecenter.AgentReview{RunID: run.ID, Status: "failed", Recommendation: "manual_review", RiskLevel: releasecenter.RiskHigh, Summary: err.Error()}, nil
-	}
-	report.RunID = run.ID
-	report.Candidate = candidate
-	// The model comes from the run, not from the live configuration: a cached
-	// verdict must keep naming the model that produced it.
-	report.Model = reviewModelFromRun(run)
-	report.PromptVersion = reviewPromptVersion
-	return report, nil
 }
 
 func newServiceWithComponents(orchestrator *agent.Orchestrator, store agent.Store) *Service {
@@ -320,28 +210,6 @@ func newPlanner(cfg config.Config, registry *agent.Registry) (agent.Planner, err
 	default:
 		return nil, fmt.Errorf("unsupported agent planner type %q", cfg.ResolvedAgentPlannerType())
 	}
-}
-
-func newReviewPlanner(cfg config.Config, registry *agent.Registry) (agent.Planner, error) {
-	if cfg.AgentPlannerType == config.AgentPlannerRule {
-		return ReviewRulePlanner{}, nil
-	}
-	inner, err := NewLLMPlanner(LLMPlannerOptions{
-		Endpoint:  config.EnvStr("LLM_ENDPOINT", "https://api.openai.com/v1/chat/completions"),
-		APIKey:    config.EnvSecret("LLM_API_KEY", ""),
-		Model:     config.EnvStr("LLM_MODEL", "deepseek-v4-flash"),
-		MaxTokens: config.EnvInt("AGENT_PLANNER_MAX_TOKENS", 1200),
-		Timeout:   config.EnvDuration("AGENT_PLANNER_TIMEOUT", 45*time.Second), Tools: registry.Definitions(),
-		SystemPrompt: reviewPlannerSystemPrompt,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return constrainedReviewPlanner{inner: inner}, nil
-}
-
-func configuredReviewModel() string {
-	return config.EnvStr("LLM_MODEL", "deepseek-v4-flash")
 }
 
 // Close releases resources owned by the service.

@@ -8,7 +8,10 @@ import hashlib
 import json
 import math
 import re
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Event
 from typing import Any
 
 
@@ -61,6 +64,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if self.path.endswith("/v1/chat/completions"):
             prompt = self._extract_user_prompt(body)
+            if self.server.release_fitness and body.get("response_format") == {"type": "json_object"}:
+                self._write_fitness(prompt)
+                return
             if self._is_judge_request(body):
                 answer = self._mock_judgement(prompt)
             else:
@@ -80,6 +86,48 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         self._write_json(404, {"error": "not found"})
+
+    def _write_fitness(self, prompt: str) -> None:
+        if "release-acceptance-recovery-hold" in prompt:
+            if not self._wait_for_fitness_release("recovery"):
+                return
+        elif "release-acceptance-expiry-hold" in prompt:
+            if self.server.expiry_seen.is_set() and not self._wait_for_fitness_release("expiry"):
+                return
+            self.server.expiry_seen.set()
+        if "release-acceptance-http-error" in prompt:
+            self._write_json(503, {"error": "classification unavailable"})
+            return
+        result = {"space_fit": "match", "knowledge_usable": "usable", "kind_label": "policy"}
+        if "release-acceptance-missing-classification" in prompt:
+            result.pop("knowledge_usable")
+        elif "release-acceptance-invalid-classification" in prompt:
+            result["space_fit"] = "unrecognized"
+        elif "家庭菜谱" in prompt:
+            result.update(space_fit="mismatch", knowledge_usable="not_knowledge", kind_label="recipe")
+        elif "即时通讯聊天记录" in prompt:
+            result.update(knowledge_usable="not_knowledge", kind_label="conversation")
+        try:
+            self._write_json(200, {
+                "choices": [{"message": {"content": json.dumps(result)}}],
+                "usage": {"prompt_tokens": 60, "completion_tokens": 20, "total_tokens": 80},
+            })
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _wait_for_fitness_release(self, fixture: str) -> bool:
+        waiting = Path(f"/tmp/release-acceptance-{fixture}.waiting")
+        released = waiting.with_suffix(".released")
+        if released.exists():
+            return True
+        waiting.touch()
+        deadline = time.monotonic() + 120
+        while not released.exists():
+            if time.monotonic() >= deadline:
+                self._write_json(503, {"error": "classification fixture hold timed out"})
+                return False
+            time.sleep(0.1)
+        return True
 
     def _embed(self, text: str) -> list[float]:
         dim = max(1, int(self.server.embed_dim))
@@ -195,8 +243,10 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-class MockServer(HTTPServer):
+class MockServer(ThreadingHTTPServer):
     embed_dim: int
+    release_fitness = False
+    expiry_seen: Event
 
 
 def main() -> None:
@@ -204,10 +254,13 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=18080)
     parser.add_argument("--dim", type=int, default=8, help="embedding dimension")
+    parser.add_argument("--release-fitness", action="store_true")
     args = parser.parse_args()
 
     server = MockServer((args.host, args.port), Handler)
     server.embed_dim = args.dim
+    server.release_fitness = args.release_fitness
+    server.expiry_seen = Event()
     print(f"mock-openai-server listening on {args.host}:{args.port}, dim={args.dim}")
     server.serve_forever()
 

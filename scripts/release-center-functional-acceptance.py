@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -51,26 +50,32 @@ def multipart(fields: dict[str, str], filename: str, content: str) -> tuple[byte
     return b"".join(out), boundary
 
 
-def redis_exec_command(*args: str) -> list[str]:
-    """Build the command that runs `redis-cli` inside the redis-state service.
-
-    redis-state requires a password (`--requirepass`, fed from the `redis_password`
-    secret in docker-compose.yml). An unauthenticated `redis-cli ping` answers
-    "NOAUTH Authentication required." **with exit status 0**, so a probe that
-    skips the secret neither succeeds nor fails -- it just spins until it times
-    out, and the outage scenario reports "redis-state did not recover" even though
-    the service is healthy. Read the secret inside the container exactly like the
-    service's own healthcheck does, rather than duplicating it on the host.
-    """
-    auth = "REDISCLI_AUTH=$(tr -d '\\r\\n' < /run/secrets/redis_password)"
-    return [
-        "docker", "compose", "exec", "-T", "redis-state", "sh", "-c",
-        f"{auth} redis-cli " + " ".join(shlex.quote(arg) for arg in args),
-    ]
-
-
 class AcceptanceError(RuntimeError):
     pass
+
+
+def compose(*args: str, check: bool = True) -> bool:
+    result = subprocess.run(
+        ["docker", "compose", *args],
+        check=False,
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=30,
+    )
+    if check and result.returncode != 0:
+        raise AcceptanceError(f"docker compose {' '.join(args)} failed: {sanitize(result.stderr)}")
+    return result.returncode == 0
+
+
+def classification_waiting(fixture: str) -> bool:
+    return compose("exec", "-T", "release-model", "test", "-f", f"/tmp/release-acceptance-{fixture}.waiting", check=False)
+
+
+def release_classification(fixture: str) -> None:
+    compose("exec", "-T", "release-model", "touch", f"/tmp/release-acceptance-{fixture}.released")
+
 
 class Client:
     def __init__(self, base: str):
@@ -165,36 +170,6 @@ class Runner:
         self.client.request("PUT", f"/v1/users/{created['id']}", self.admin, {"tenant_id": foreign_tenant})
         self.foreign = self.login(foreign_user, foreign_password)
 
-    def compose_service(self, action: str, service: str):
-        result = subprocess.run(
-            ["docker", "compose", action, service],
-            check=False,
-            cwd=Path(__file__).resolve().parents[1],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=60,
-        )
-        if result.returncode != 0:
-            raise AcceptanceError(f"docker compose {action} {service} failed: {sanitize(result.stderr)}")
-
-    def wait_redis_state(self):
-        deadline = time.monotonic() + 60
-        while time.monotonic() < deadline:
-            result = subprocess.run(
-                redis_exec_command("ping"),
-                check=False,
-                cwd=Path(__file__).resolve().parents[1],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                timeout=10,
-            )
-            if result.returncode == 0 and result.stdout.strip() == "PONG":
-                return
-            time.sleep(1)
-        raise AcceptanceError("redis-state did not recover")
-
     def task_done(self, token: str, doc_id: str) -> bool:
         task = self.client.request("GET", f"/v1/tasks/{doc_id}", token)
         if task.get("status") == "failed":
@@ -226,13 +201,28 @@ class Runner:
         self.client.upload(self.admin, doc, self.space, "Ordinary managed release content")
         self.wait(lambda: self.task_done(self.admin, doc), "ordinary ingestion")
         request, detail = self.review_for(self.admin, doc)
-        if request["required_approvals"] != 1 or detail["review"]["recommendation"] != "publish" or detail["review"].get("space_fit"):
+        review = detail["review"]
+        if (request["required_approvals"], request["state"], review["status"], review["recommendation"]) != (1, "approval_pending", "completed", "publish"):
             raise AcceptanceError(f"ordinary policy mismatch: {sanitize(detail)}")
+        if review.get("space_fit") or review.get("knowledge_usable") != "usable":
+            raise AcceptanceError(f"ordinary fitness mismatch: {sanitize(review)}")
+        if review.get("model") != os.environ["LLM_MODEL"] or not review.get("prompt_version"):
+            raise AcceptanceError(f"ordinary review lacks classification evidence: {sanitize(review)}")
+        self.assert_review_binding(request, review)
         result = self.client.request("POST", f"/v1/release-center/requests/{request['request_id']}/decision", self.reviewer, {"decision": "approved"})
         if result.get("request", {}).get("state") != "published":
             raise AcceptanceError(f"ordinary approval did not publish: {sanitize(result)}")
         self.primary_refs = {"document_id": doc, "request_id": request["request_id"], "review_id": detail["review"]["review_id"]}
-        s.observations.append({"doc_id": doc, "state": "published", "required_approvals": 1})
+        s.observations.append({"doc_id": doc, "state": "published", "required_approvals": 1, "review_status": review["status"], "model": review["model"], "prompt_version": review["prompt_version"], "exact_candidate_bound": True})
+
+    def assert_review_binding(self, request: dict[str, Any], review: dict[str, Any]):
+        candidate = request["candidate"]
+        for field in ("document_id", "document_version_id", "generation_id", "release_revision"):
+            if not candidate.get(field) or candidate[field] != review.get(field):
+                raise AcceptanceError(f"review lacks exact candidate binding for {field}")
+        standalone = self.client.request("GET", f"/v1/release-center/review-reports/{review['review_id']}", self.admin).get("review")
+        if standalone != review:
+            raise AcceptanceError("standalone report differs from request detail")
 
     def confidential(self, s: Scenario):
         doc = "rc-confidential-" + uuid.uuid4().hex[:8]
@@ -242,17 +232,13 @@ class Runner:
         if request["required_approvals"] != 2:
             raise AcceptanceError(f"confidential did not require two admins: {sanitize(request)}")
         request_id = request["request_id"]
-        # A non-admin cannot approve a request, regardless of its recommendation.
-        self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.user, {"decision": "approved"}, expected=(403,))
-        first = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.reviewer, {"decision": "approved"})
-        first_request = first.get("request", {})
-        if first_request.get("state") != "approval_pending" or first_request.get("approved_decisions") not in (None, 1):
-            # approved_decisions is exposed by list/detail projections in some
-            # deployments; the durable decision list is authoritative here.
-            if len(first.get("decisions", [])) != 1:
-                raise AcceptanceError(f"first confidential approval unexpectedly terminal: {sanitize(first)}")
-        if len(first.get("decisions", [])) != 1:
-            raise AcceptanceError(f"first confidential approval missing decision: {sanitize(first)}")
+        decision_path = f"/v1/release-center/requests/{request_id}/decision"
+        approved = {"decision": "approved"}
+        self.client.request("POST", decision_path, self.user, approved, expected=(403,))
+        self.client.request("POST", decision_path, self.admin, approved, expected=(409,))
+        first = self.client.request("POST", decision_path, self.reviewer, approved)
+        if first.get("request", {}).get("state") != "approval_pending" or len(first.get("decisions", [])) != 1:
+            raise AcceptanceError(f"first confidential approval mismatch: {sanitize(first)}")
         # Replaying the same decision by the same reviewer is idempotent.
         replay = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.reviewer, {"decision": "approved"})
         if replay.get("request", {}).get("state") != "approval_pending" or len(replay.get("decisions", [])) != 1:
@@ -262,7 +248,7 @@ class Runner:
         second = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.other, {"decision": "approved"})
         if second.get("request", {}).get("state") != "published":
             raise AcceptanceError(f"second confidential approval did not publish: {sanitize(second)}")
-        s.observations.append({"doc_id": doc, "required_approvals": request["required_approvals"], "recommendation": detail["review"]["recommendation"], "first_approval_state": "approval_pending", "final_state": "published", "idempotent_replay": True, "non_admin_rejected": True, "conflict_rejected": True})
+        s.observations.append({"doc_id": doc, "required_approvals": request["required_approvals"], "recommendation": detail["review"]["recommendation"], "first_approval_state": "approval_pending", "final_state": "published", "idempotent_replay": True, "non_admin_rejected": True, "requester_rejected": True, "conflict_rejected": True})
 
     def confidential_sensitive(self, s: Scenario):
         doc = "rc-confidential-sensitive-" + uuid.uuid4().hex[:8]
@@ -288,29 +274,36 @@ class Runner:
         s.observations.append({"doc_id": doc, "finding": "sensitive_data_detected", "risk": "high", "required_approvals": 2, "first_approval_state": "approval_pending", "final_state": "published", "evidence_bound_to_current_chunks": True, "standalone_report_matches": True})
 
     def agent_unavailable(self, s: Scenario):
-        doc = "rc-agent-unavailable-" + uuid.uuid4().hex[:8]
-        self.client.upload(self.admin, doc, self.space, "Manual exception candidate", owner="")
-        self.wait(lambda: self.task_done(self.admin, doc), "manual exception ingestion")
-        self.compose_service("stop", "redis-state")
-        try:
-            self.client.request("PATCH", f"/v1/documents/{doc}", self.admin, {"owner": "Release Acceptance", "effective_date": "2026-09-05", "doc_status": "active"})
-            response = self.client.request("POST", f"/v1/release-center/reviews/{doc}", self.admin, expected=(201,))
-        finally:
-            self.compose_service("start", "redis-state")
-            self.wait_redis_state()
-        request = response.get("request", {})
-        report = response.get("review", {})
-        if request.get("state") != "manual_exception" or report.get("status") != "failed" or report.get("risk_level") != "high" or report.get("recommendation") != "manual_review":
-            raise AcceptanceError(f"Agent outage did not fail closed: {sanitize(response)}")
+        doc, request, _ = self.failed_classification("http-error", "fitness_http_error")
         request_id = request.get("request_id")
         self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.reviewer, {"decision": "approved"}, expected=(409,))
-        first = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.reviewer, {"decision": "approved", "reason": "Agent 状态服务故障，已人工核验精确候选和治理字段"})
+        first = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.reviewer, {"decision": "approved", "reason": "分类服务不可用，已人工核验精确候选和治理字段"})
         if first.get("request", {}).get("state") != "manual_exception" or not first.get("decisions", [{}])[0].get("reason"):
             raise AcceptanceError(f"first manual exception approval mismatch: {sanitize(first)}")
         second = self.client.request("POST", f"/v1/release-center/requests/{request_id}/decision", self.other, {"decision": "approved", "reason": "第二管理员复核 Agent 故障期间的发布证据"})
         if second.get("request", {}).get("state") != "published" or len(second.get("decisions", [])) != 2 or not all(decision.get("reason") for decision in second.get("decisions", [])):
             raise AcceptanceError(f"second manual exception approval mismatch: {sanitize(second)}")
         s.observations.append({"doc_id": doc, "review_status": "failed", "risk": "high", "request_state": "manual_exception", "required_approvals": 2, "empty_reason_rejected": True, "first_approval_state": "manual_exception", "final_state": "published"})
+
+    def failed_classification(self, fixture: str, diagnostic: str):
+        doc = "rc-" + fixture + "-" + uuid.uuid4().hex[:8]
+        self.client.upload(self.admin, doc, self.space, f"Model classification fixture release-acceptance-{fixture}")
+        self.wait(lambda: self.task_done(self.admin, doc), f"{fixture} ingestion")
+        request, detail = self.review_for(self.admin, doc)
+        review = detail.get("review", {})
+        if (request.get("state"), request.get("required_approvals")) != ("manual_exception", 2):
+            raise AcceptanceError(f"failed classification escaped exception policy: {sanitize(request)}")
+        if (review.get("status"), review.get("risk_level"), review.get("recommendation")) != ("failed", "high", "manual_review"):
+            raise AcceptanceError(f"failed classification report mismatch: {sanitize(review)}")
+        if diagnostic not in review.get("summary", ""):
+            raise AcceptanceError(f"classifier failure diagnostic missing: {sanitize(review)}")
+        self.assert_review_binding(request, review)
+        return doc, request, review
+
+    def agent_invalid_response(self, s: Scenario):
+        for fixture in ("missing-classification", "invalid-classification"):
+            doc, request, review = self.failed_classification(fixture, "fitness_response_invalid")
+            s.observations.append({"doc_id": doc, "fixture": fixture, "review_status": review["status"], "request_state": request["state"], "diagnostic": "fitness_response_invalid"})
 
     def sensitive(self, s: Scenario):
         doc = "rc-sensitive-" + uuid.uuid4().hex[:8]
@@ -351,6 +344,7 @@ class Runner:
         self.client.upload(self.admin, doc, self.space, "Version two replacement", permission="confidential")
         self.wait(lambda: self.task_done(self.admin, doc), "stale replacement ingestion")
         self.wait(lambda: next((x for x in self.client.request("GET", "/v1/release-center/requests", self.admin).get("items", []) if x.get("request_id") == request["request_id"] and x.get("state") == "needs_info"), False), "stale request reconciliation")
+        self.client.request("POST", f"/v1/release-center/requests/{request['request_id']}/decision", self.reviewer, {"decision": "approved"}, expected=(409,))
         def replacement():
             items = self.client.request("GET", "/v1/release-center/requests", self.admin).get("items", [])
             candidate = next((x for x in items if x.get("document_id") == doc and x.get("request_id") != request["request_id"] and x.get("state") == "approval_pending"), None)
@@ -361,13 +355,57 @@ class Runner:
         new_review = replacement_detail.get("review", {})
         if new_review.get("generation_id") == old_generation or new_review.get("findings"):
             raise AcceptanceError(f"old generation findings leaked into replacement: {sanitize(replacement_detail)}")
-        s.observations.append({"doc_id": doc, "request_id": request["request_id"], "state": "needs_info", "replacement_generation_changed": True, "old_findings_excluded": True})
+        s.observations.append({"doc_id": doc, "request_id": request["request_id"], "state": "needs_info", "stale_approval_rejected": True, "replacement_generation_changed": True, "old_findings_excluded": True})
+
+    def expired(self, s: Scenario):
+        doc = "rc-expired-" + uuid.uuid4().hex[:8]
+        self.client.upload(self.admin, doc, self.space, "Pending policy release-acceptance-expiry-hold")
+        self.wait(lambda: self.task_done(self.admin, doc), "expiring candidate ingestion")
+        request, detail = self.review_for(self.admin, doc)
+        review = detail.get("review", {})
+        expires_at = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))
+        remaining = (expires_at - datetime.now(timezone.utc)).total_seconds()
+        if not 0 < remaining < self.timeout or request["state"] != "approval_pending":
+            raise AcceptanceError(f"invalid review expiry fixture: {sanitize(detail)}")
+        request_path = f"/v1/release-center/requests/{request['request_id']}"
+        old_report_path = f"/v1/release-center/review-reports/{review['review_id']}"
+        try:
+            self.wait(lambda: classification_waiting("expiry"), "classification for the expired candidate")
+            expired = self.client.request("GET", request_path, self.admin)
+            expired_review = expired.get("review", {})
+            if (expired["request"]["state"], expired_review.get("status"), expired_review.get("review_id")) != ("needs_info", "expired", review["review_id"]):
+                raise AcceptanceError(f"expired report reconciliation mismatch: {sanitize(expired)}")
+            self.client.request("POST", f"{request_path}/decision", self.reviewer, {"decision": "approved"}, expected=(409,))
+        finally:
+            release_classification("expiry")
+
+        def refreshed_request():
+            refreshed = self.client.request("GET", request_path, self.admin)
+            current = refreshed["request"]
+            current_review = refreshed.get("review", {})
+            if current["state"] == "approval_pending" and current_review.get("review_id") != review["review_id"]:
+                return current, current_review
+            return None
+
+        current, current_review = self.wait(refreshed_request, "same candidate re-review")
+        if current["candidate"] != request["candidate"] or current_review.get("status") != "completed":
+            raise AcceptanceError(f"same candidate re-review mismatch: {sanitize(current)}")
+        self.assert_review_binding(current, current_review)
+        old_review = self.client.request("GET", old_report_path, self.admin)["review"]
+        if old_review["status"] != "expired":
+            raise AcceptanceError("re-review rewrote the expired report")
+        published_review = self.client.request("GET", f"/v1/release-center/review-reports/{self.primary_refs['review_id']}", self.admin).get("review", {})
+        rejected_review = self.client.request("GET", f"/v1/release-center/review-reports/{self.rejected_review_id}", self.admin).get("review", {})
+        if any(report.get("status") != "completed" for report in (published_review, rejected_review)):
+            raise AcceptanceError("expiry rewrote terminal review evidence")
+        s.observations.append({"doc_id": doc, "request_id": request["request_id"], "expired_review_id": review["review_id"], "refreshed_review_id": current_review["review_id"], "review_status": "expired", "expired_approval_rejected": True, "same_candidate_re_reviewed": True, "terminal_evidence_retained": True})
 
     def rejected_terminal(self, s: Scenario):
         doc = "rc-rejected-" + uuid.uuid4().hex[:8]
         self.client.upload(self.admin, doc, self.space, "Rejected release candidate")
         self.wait(lambda: self.task_done(self.admin, doc), "rejected candidate ingestion")
-        request, _ = self.review_for(self.admin, doc)
+        request, reviewed = self.review_for(self.admin, doc)
+        self.rejected_review_id = reviewed["review"]["review_id"]
         rejected = self.client.request("POST", f"/v1/release-center/requests/{request['request_id']}/decision", self.reviewer, {"decision": "rejected", "reason": "业务内容暂不发布"})
         if rejected.get("request", {}).get("state") != "rejected":
             raise AcceptanceError(f"release rejection was not terminal: {sanitize(rejected)}")
@@ -454,7 +492,23 @@ class Runner:
     def run(self):
         self.started = datetime.now(timezone.utc)
         self.setup()
-        for name, fn in (("ordinary_managed_document", self.ordinary), ("confidential_two_admins", self.confidential), ("confidential_sensitive_two_admins", self.confidential_sensitive), ("agent_unavailable_manual_exception", self.agent_unavailable), ("internal_sensitive_content", self.sensitive), ("prompt_injection_content", self.injection), ("deterministic_gate_blocker", self.gate_blocker), ("stale_request_after_replacement", self.stale), ("rejected_request_terminal", self.rejected_terminal), ("cross_tenant_isolation", self.auth_boundaries), ("knowledge_space_fit_match", self.knowledge_space_fit_match), ("knowledge_space_unfit", self.knowledge_space_unfit), ("not_formal_knowledge", self.not_formal_knowledge)):
+        for name, fn in (
+            ("ordinary_managed_document", self.ordinary),
+            ("confidential_two_admins", self.confidential),
+            ("confidential_sensitive_two_admins", self.confidential_sensitive),
+            ("agent_unavailable_manual_exception", self.agent_unavailable),
+            ("agent_invalid_classification", self.agent_invalid_response),
+            ("internal_sensitive_content", self.sensitive),
+            ("prompt_injection_content", self.injection),
+            ("deterministic_gate_blocker", self.gate_blocker),
+            ("stale_request_after_replacement", self.stale),
+            ("rejected_request_terminal", self.rejected_terminal),
+            ("cross_tenant_isolation", self.auth_boundaries),
+            ("knowledge_space_fit_match", self.knowledge_space_fit_match),
+            ("knowledge_space_unfit", self.knowledge_space_unfit),
+            ("not_formal_knowledge", self.not_formal_knowledge),
+            ("expired_report_same_candidate", self.expired),
+        ):
             print(f"[release-center] {name}", flush=True)
             self.run_scenario(name, fn)
             self.write("running")

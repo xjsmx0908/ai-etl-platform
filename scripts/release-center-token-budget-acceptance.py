@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify real-model Review Agent token budget termination through public HTTP."""
+"""Verify release pre-review token budget termination through public HTTP."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import sys
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,15 +28,17 @@ AcceptanceError = functional.AcceptanceError
 sanitize = functional.sanitize
 
 
-def require_real_model() -> dict[str, str]:
+class ModelConfig(TypedDict):
+    model: str
+    budget: int
+
+
+def require_real_model() -> ModelConfig:
     endpoint = os.environ.get("LLM_ENDPOINT", "").strip()
     model = os.environ.get("LLM_MODEL", "").strip()
-    planner = os.environ.get("AGENT_PLANNER_TYPE", "").strip().lower()
     budget = os.environ.get("AGENT_REVIEW_MAX_TOKEN_BUDGET", "").strip()
     if not endpoint or not model:
         raise AcceptanceError("LLM_ENDPOINT and LLM_MODEL are required for real-model acceptance")
-    if planner != "auto":
-        raise AcceptanceError("AGENT_PLANNER_TYPE must be auto for real-model acceptance")
     lowered = f"{endpoint} {model}".lower()
     if "mock" in lowered or "localhost:18080" in lowered or "127.0.0.1:18080" in lowered:
         raise AcceptanceError("mock model endpoints are not accepted by this gate")
@@ -46,7 +48,7 @@ def require_real_model() -> dict[str, str]:
         raise AcceptanceError("AGENT_REVIEW_MAX_TOKEN_BUDGET must be an integer") from exc
     if parsed_budget < 1:
         raise AcceptanceError("AGENT_REVIEW_MAX_TOKEN_BUDGET must be positive")
-    return {"model": model, "budget": str(parsed_budget)}
+    return {"model": model, "budget": parsed_budget}
 
 
 def run(api_url: str, report_path: Path, timeout: int) -> None:
@@ -81,39 +83,27 @@ def run(api_url: str, report_path: Path, timeout: int) -> None:
         if not request:
             return False
         detail = client.request("GET", f"/v1/release-center/requests/{request['request_id']}", admin)
-        if detail.get("review", {}).get("status") != "failed":
+        review = detail.get("review") or {}
+        if not review.get("status"):
             return False
-        return request, detail
+        return detail["request"], review
 
-    request, detail = functional_runner.wait(review_detail, "failed token budget review")
-    review = detail.get("review", {})
+    request, review = functional_runner.wait(review_detail, "token budget review")
     if request.get("state") != "manual_exception":
         raise AcceptanceError(f"budget exhaustion did not create manual exception: {sanitize(request)}")
-    if review.get("recommendation") != "manual_review" or review.get("risk_level") != "high":
+    if (review.get("status"), review.get("recommendation"), review.get("risk_level")) != (
+        "failed", "manual_review", "high"
+    ):
         raise AcceptanceError(f"budget exhaustion was not failed closed: {sanitize(review)}")
-    run_id = str(review.get("agent_run_id") or "").strip()
-    if not run_id:
-        raise AcceptanceError("failed review did not retain agent_run_id")
+    if "token_budget_exceeded" not in str(review.get("summary") or ""):
+        raise AcceptanceError(f"review did not fail on token budget: {sanitize(review)}")
+    if review.get("model") != model_config["model"] or not review.get("prompt_version"):
+        raise AcceptanceError(f"review missing configured model or prompt version: {sanitize(review)}")
     standalone_review = client.request(
         "GET", f"/v1/release-center/review-reports/{review.get('review_id')}", admin
     ).get("review", {})
     if standalone_review != review:
         raise AcceptanceError("standalone review report does not match request detail")
-    run_snapshot = client.request("GET", f"/v1/agent/runs/{run_id}", admin)
-    if run_snapshot.get("state") != "failed" or run_snapshot.get("error") != "token_budget_exceeded":
-        raise AcceptanceError(f"agent run did not fail on token budget: {sanitize(run_snapshot)}")
-    used = int(run_snapshot.get("tokens_used") or 0)
-    maximum = int(run_snapshot.get("max_token_budget") or 0)
-    if maximum != int(model_config["budget"]) or used <= maximum:
-        raise AcceptanceError(f"cumulative token accounting is invalid: {sanitize(run_snapshot)}")
-    usage_steps = [
-        step.get("planner_usage", {})
-        for step in run_snapshot.get("steps", [])
-        if isinstance(step, dict) and step.get("planner_usage")
-    ]
-    persisted_usage = sum(int(item.get("prompt_tokens") or 0) + int(item.get("completion_tokens") or 0) for item in usage_steps)
-    if not usage_steps or persisted_usage != used:
-        raise AcceptanceError(f"planner usage was not persisted per step: {sanitize(run_snapshot)}")
 
     payload = sanitize(
         {
@@ -126,22 +116,17 @@ def run(api_url: str, report_path: Path, timeout: int) -> None:
                 "observation_seam": "public HTTP",
                 "model_backend": "real-model",
                 "model": model_config["model"],
-                "budget": maximum,
+                "budget": model_config["budget"],
             },
             "scenario": {
                 "document_id": document_id,
                 "request_id": request.get("request_id"),
                 "review_id": review.get("review_id"),
-                "agent_run_id": run_id,
                 "request_state": request.get("state"),
                 "review_status": review.get("status"),
                 "review_recommendation": review.get("recommendation"),
                 "review_risk": review.get("risk_level"),
-                "run_state": run_snapshot.get("state"),
-                "run_error": run_snapshot.get("error"),
-                "tokens_used": used,
-                "max_token_budget": maximum,
-                "planner_usage_steps": len(usage_steps),
+                "failure_reason": "token_budget_exceeded",
             },
         }
     )

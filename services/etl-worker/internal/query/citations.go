@@ -1,7 +1,9 @@
 package query
 
 import (
+	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"ai-etl-pipeline/internal/docstore"
 	"ai-etl-pipeline/internal/retrieval"
@@ -28,26 +30,38 @@ func sourceContextsFromCandidates(candidates []retrieval.Candidate, documents ma
 	return sources
 }
 
-func citationsFromAnswer(answer string, sources []SourceContext) []SourceContext {
-	marker := strings.LastIndex(answer, "来源:")
-	if unicodeMarker := strings.LastIndex(answer, "来源："); unicodeMarker > marker {
-		marker = unicodeMarker
+var citationLinePattern = regexp.MustCompile(`^[ \t]*来源[:：][ \t]*([a-zA-Z0-9._-]+(?:[ \t]*[,，、][ \t]*[a-zA-Z0-9._-]+)*)$`)
+
+// separateAnswerCitations removes the model's trailing citation list from the
+// prose and resolves it against the retrieved documents by exact ID.
+func separateAnswerCitations(answer string, sources []SourceContext) (string, []SourceContext) {
+	citations := []SourceContext{}
+	trimmed := strings.TrimRight(answer, "\r\n \t")
+	start := strings.LastIndexByte(trimmed, '\n') + 1
+	list := citationLinePattern.FindStringSubmatch(trimmed[start:])
+	if list == nil {
+		// Some models append the list directly after the final sentence.
+		if end := strings.LastIndexAny(trimmed[start:], "。！？!?"); end >= 0 {
+			_, size := utf8.DecodeRuneInString(trimmed[start+end:])
+			start += end + size
+			list = citationLinePattern.FindStringSubmatch(trimmed[start:])
+		}
+		if list == nil {
+			return answer, citations
+		}
 	}
-	if marker < 0 {
-		return []SourceContext{}
+
+	namedDocs := make(map[string]struct{})
+	for _, id := range strings.FieldsFunc(list[1], func(r rune) bool {
+		return r == ',' || r == '，' || r == '、'
+	}) {
+		namedDocs[strings.TrimSpace(id)] = struct{}{}
 	}
-	citationText := answer[marker:]
-	seenDocs := make(map[string]struct{})
-	citations := make([]SourceContext, 0)
 	for _, source := range sources {
-		if source.DocID == "" || !strings.Contains(citationText, source.DocID) {
-			continue
+		if _, named := namedDocs[source.DocID]; named {
+			citations = append(citations, source)
+			delete(namedDocs, source.DocID)
 		}
-		if _, exists := seenDocs[source.DocID]; exists {
-			continue
-		}
-		seenDocs[source.DocID] = struct{}{}
-		citations = append(citations, source)
 	}
-	return citations
+	return strings.TrimRight(trimmed[:start], "\r\n \t"), citations
 }

@@ -18,7 +18,7 @@ def load_driver():
 
 
 class ReleaseCenterRealModelScenariosAcceptanceTests(unittest.TestCase):
-    def test_driver_covers_four_real_model_document_classes(self):
+    def test_driver_covers_seven_release_review_scenarios(self):
         source = (ROOT / "scripts" / "release-center-real-model-scenarios-acceptance.py").read_text(encoding="utf-8")
         for expected in (
             "ordinary_managed_document",
@@ -28,19 +28,15 @@ class ReleaseCenterRealModelScenariosAcceptanceTests(unittest.TestCase):
             "space_fit_match",
             "space_mismatch",
             "not_formal_knowledge",
-            "assess_knowledge_fitness",
             "LLM_ENDPOINT",
             "LLM_MODEL",
-            "AGENT_PLANNER_TYPE",
             "sensitive_data_detected",
             "prompt_injection_detected",
             "human_handoff",
             "latency_ms",
-            "tokens_used",
-            "get_review_context",
-            "scan_sensitive_data",
-            "assess_knowledge_fitness",
             "review-reports",
+            "prompt_version",
+            "candidate",
             "schema_version",
         ):
             self.assertIn(expected, source)
@@ -53,7 +49,6 @@ class ReleaseCenterRealModelScenariosAcceptanceTests(unittest.TestCase):
                 "scenarios": [
                     {
                         "name": "ordinary_managed_document",
-                        "tokens_used": 88,
                         "human_handoff": False,
                         "latency_ms": 1200,
                     }
@@ -61,7 +56,7 @@ class ReleaseCenterRealModelScenariosAcceptanceTests(unittest.TestCase):
             }
         )
         self.assertNotIn("token", payload)
-        self.assertEqual(payload["scenarios"][0]["tokens_used"], 88)
+        self.assertEqual(payload["scenarios"][0]["latency_ms"], 1200)
         self.assertFalse(payload["scenarios"][0]["human_handoff"])
 
     def test_shell_requires_real_model_and_retains_report(self):
@@ -69,7 +64,7 @@ class ReleaseCenterRealModelScenariosAcceptanceTests(unittest.TestCase):
         for expected in (
             "LLM_ENDPOINT",
             "LLM_MODEL",
-            'AGENT_PLANNER_TYPE="auto"',
+            'AGENT_PLANNER_TYPE="llm"',
             "release-center-real-model-scenarios-acceptance.py",
             "GOVERNANCE_REPORT_DIR",
             "docker compose down -v --remove-orphans",

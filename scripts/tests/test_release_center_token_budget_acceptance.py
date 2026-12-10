@@ -25,12 +25,9 @@ class ReleaseCenterTokenBudgetAcceptanceTests(unittest.TestCase):
             "LLM_MODEL",
             "AGENT_REVIEW_MAX_TOKEN_BUDGET",
             "token_budget_exceeded",
-            "tokens_used",
-            "max_token_budget",
             "manual_exception",
-            "agent_run_id",
             "review-reports",
-            "token_budget_exceeded",
+            "failure_reason",
             "schema_version",
         ):
             self.assertIn(expected, source)
@@ -40,23 +37,20 @@ class ReleaseCenterTokenBudgetAcceptanceTests(unittest.TestCase):
         payload = driver.sanitize(
             {
                 "token": "secret",
-                "run": {
-                    "tokens_used": 45,
-                    "max_token_budget": 32,
-                    "error": "token_budget_exceeded",
-                },
+                "environment": {"budget": 64},
+                "scenario": {"failure_reason": "token_budget_exceeded"},
             }
         )
         self.assertNotIn("token", payload)
-        self.assertEqual(payload["run"]["tokens_used"], 45)
-        self.assertEqual(payload["run"]["max_token_budget"], 32)
+        self.assertEqual(payload["environment"]["budget"], 64)
+        self.assertEqual(payload["scenario"]["failure_reason"], "token_budget_exceeded")
 
     def test_shell_requires_external_model_configuration_and_retains_report(self):
         source = (ROOT / "scripts" / "release-center-token-budget-acceptance.sh").read_text(encoding="utf-8")
         for expected in (
             'LLM_ENDPOINT',
             'LLM_MODEL',
-            'AGENT_PLANNER_TYPE="auto"',
+            'AGENT_PLANNER_TYPE="llm"',
             'AGENT_REVIEW_MAX_TOKEN_BUDGET',
             "release-center-token-budget-acceptance.py",
             "GOVERNANCE_REPORT_DIR",

@@ -4,6 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-ai-etl-release-token-budget}"
+case "${COMPOSE_PROJECT_NAME}" in
+  ai-etl-release-token-budget|ai-etl-release-token-budget-*) ;;
+  *) echo "[release-center-token-budget] expected an ai-etl-release-token-budget project" >&2; exit 1 ;;
+esac
+export COMPOSE_DISABLE_ENV_FILE=1
+export COMPOSE_PATH_SEPARATOR=':'
+export COMPOSE_PROFILES=''
 export COMPOSE_FILE="docker-compose.yml:docker-compose.eval.yml:docker-compose.smoke.yml:docker-compose.governance.yml"
 export API_PORT="${API_PORT:-8085}"
 export QUERY_API_HOST_PORT="${API_PORT}"
@@ -15,7 +22,7 @@ export BOOTSTRAP_ADMIN_USERNAME="${BOOTSTRAP_ADMIN_USERNAME:-release-token-budge
 export BOOTSTRAP_ADMIN_PASSWORD="${BOOTSTRAP_ADMIN_PASSWORD:-release-token-budget-password-2026}"
 export EMBED_DIMENSION="${EMBED_DIMENSION:-768}"
 export STORE_COLLECTION="${STORE_COLLECTION:-release-token-budget-documents}"
-export AGENT_PLANNER_TYPE="auto"
+export AGENT_PLANNER_TYPE="llm"
 export AGENT_REVIEW_MAX_TOKEN_BUDGET="${AGENT_REVIEW_MAX_TOKEN_BUDGET:-64}"
 export LLM_ENDPOINT="${LLM_ENDPOINT:-http://host.docker.internal:11434/v1/chat/completions}"
 export LLM_MODEL="${LLM_MODEL:-qwen2.5:1.5b}"
@@ -40,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker compose up -d --build --quiet-pull
+docker compose up -d --build --quiet-pull query-api etl-worker
 for _ in $(seq 1 90); do
   curl -fsS "http://127.0.0.1:${API_PORT}/healthz" >/dev/null && break
   sleep 2

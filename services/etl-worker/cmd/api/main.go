@@ -393,9 +393,6 @@ func main() {
 	agentSvc, err := agentapi.NewServiceWithDependencies(cfg, qs, taskStatusStore, prom, agentapi.Dependencies{
 		ApprovalStore:       agent.NewPostgresApprovalStore(pgPool),
 		PublicationWorkflow: publicationWorkflow,
-		ReviewDocuments:     docStore,
-		ReviewChunks:        chunkStorerForReview,
-		ReviewSpaces:        knowledgeCatalog,
 	})
 	if err != nil {
 		slog.Error("failed to create agent api service", "error", err)
@@ -403,6 +400,30 @@ func main() {
 	}
 	// releaseCoordinator is wired after the long-lived chunk reader below.
 	defer agentSvc.Close()
+
+	var fitnessClassifier agentapi.FitnessClassifier = agentapi.RuleFitnessClassifier{}
+	reviewModel := ""
+	if cfg.AgentPlannerType != config.AgentPlannerRule {
+		reviewModel = config.EnvStr("LLM_MODEL", "deepseek-v4-flash")
+		llmClassifier, classifierErr := agentapi.NewLLMFitnessClassifier(agentapi.LLMFitnessClassifierOptions{
+			Endpoint:  config.EnvStr("LLM_ENDPOINT", "https://api.openai.com/v1/chat/completions"),
+			APIKey:    config.EnvSecret("LLM_API_KEY", ""),
+			Model:     reviewModel,
+			MaxTokens: cfg.AgentPlannerMaxTokens,
+			Timeout:   cfg.AgentPlannerTimeout,
+		})
+		if classifierErr != nil {
+			slog.Error("failed to create fitness classifier", "error", classifierErr)
+			os.Exit(1)
+		}
+		fitnessClassifier = llmClassifier
+	}
+	simpleReviewer, err := agentapi.NewSimpleReviewer(publicationWorkflow, docStore, chunkStorerForReview, fitnessClassifier, reviewModel, knowledgeCatalog)
+	if err != nil {
+		slog.Error("failed to create release center reviewer", "error", err)
+		os.Exit(1)
+	}
+	simpleReviewer.WithClassificationLimits(cfg.AgentReviewMaxAttempts, cfg.AgentReviewMaxTokenBudget).WithTimeout(cfg.AgentRunTimeout)
 	rateLimiter := middleware.NewTenantRateLimiter(cfg.EmbedRateLimit, 100)
 	loginGuard := newLoginGuard(cfg)
 	queryConcurrency := middleware.NewTenantConcurrencyLimiter(cfg.QueryMaxConcurrency)
@@ -494,7 +515,7 @@ func main() {
 	} else {
 		chunksHandler = http.HandlerFunc(handleDocumentChunks(docStore, chunkStorerForHandler, qs, releaseVisibility))
 	}
-	releaseCoordinator := releasecenter.NewCoordinator(publicationWorkflow, docStore, releaseCenterReviewer{service: agentSvc}, releaseCenterStore, releaseCenterStore).WithNotifier(notificationStore).WithReviewTTL(cfg.ReleaseReviewTTL).WithReviewRetention(cfg.ReleaseReviewRetention)
+	releaseCoordinator := releasecenter.NewCoordinator(publicationWorkflow, docStore, releaseCenterReviewer{service: simpleReviewer}, releaseCenterStore, releaseCenterStore).WithNotifier(notificationStore).WithReviewTTL(cfg.ReleaseReviewTTL).WithReviewRetention(cfg.ReleaseReviewRetention)
 	go runReleaseReviewCollector(relayCtx, releaseCoordinator, 5*time.Second)
 	apiV1.Handle("/v1/release-center/reviews/", requireScopes(auth.ScopeAdmin)(handleReleaseCenterReview(releaseCoordinator)))
 	apiV1.Handle("/v1/release-center/review-reports/", requireScopes(auth.ScopeAdmin)(handleReleaseCenterReviewReport(releaseCenterStore)))

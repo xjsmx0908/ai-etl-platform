@@ -18,57 +18,41 @@ def load_driver():
 
 
 class ReleaseCenterReviewRecoveryAcceptanceTests(unittest.TestCase):
-    def test_driver_requires_compose_faults_and_same_run_resume(self):
+    def test_driver_restarts_api_and_checks_one_exact_candidate_request(self):
         source = (ROOT / "scripts" / "release-center-review-recovery-acceptance.py").read_text(encoding="utf-8")
         for expected in (
-            "redis-state",
             "query-api",
             '"kill"',
-            "agent:run:review-run-",
-            "idempotency_key",
             "approval_pending",
-            "get_review_context",
-            "scan_sensitive_data",
-            "scan_prompt_injection",
-            "assess_knowledge_fitness",
+            "assert_review_binding",
             "schema_version",
-            "REVIEW_PLANNER_HOLD_PATH",
+            "release-acceptance-recovery-hold",
+            "request_count_after_recovery",
+            "exact_candidate_bound",
         ):
             self.assertIn(expected, source)
 
-    def test_public_run_strips_observations_and_preserves_audit_fields(self):
+    def test_report_sanitizes_credentials_and_records_recovery_evidence(self):
         driver = load_driver()
-        payload = driver.public_run(
+        sanitized = driver.sanitize(
             {
-                "id": "review-run-1",
-                "state": "running",
                 "token": "secret",
-                "steps": [
-                    {
-                        "index": 1,
-                        "type": "tool_call",
-                        "state": "completed",
-                        "tool_name": "get_review_context",
-                        "idempotency_key": "agent:review-run-1:1:get_review_context",
-                        "observation": "document contents must not be stored",
-                    }
-                ],
+                "scenario": {
+                    "request_count_after_recovery": 1,
+                    "exact_candidate_bound": True,
+                },
             }
         )
-        self.assertEqual(payload["id"], "review-run-1")
-        self.assertEqual(payload["steps"][0]["idempotency_key"], "agent:review-run-1:1:get_review_context")
-        self.assertNotIn("observation", payload["steps"][0])
-        sanitized = driver.sanitize({"token": "secret", "run": payload})
         self.assertNotIn("token", sanitized)
+        self.assertEqual(sanitized["scenario"]["request_count_after_recovery"], 1)
 
-    def test_shell_uses_isolated_stack_and_held_planner_mock(self):
+    def test_shell_uses_isolated_stack_and_release_model_hold(self):
         source = (ROOT / "scripts" / "release-center-review-recovery-acceptance.sh").read_text(encoding="utf-8")
         for expected in (
             "COMPOSE_PROJECT_NAME",
-            'AGENT_PLANNER_TYPE="auto"',
-            "review-agent-planner-mock.py",
-            "--host 0.0.0.0",
-            "REVIEW_PLANNER_HOLD_PATH",
+            "AGENT_PLANNER_TYPE=auto",
+            "release-model",
+            "docker-compose.release-center-acceptance.yml",
             "release-center-review-recovery-acceptance.py",
             "GOVERNANCE_REPORT_DIR",
             "docker compose down -v --remove-orphans",
