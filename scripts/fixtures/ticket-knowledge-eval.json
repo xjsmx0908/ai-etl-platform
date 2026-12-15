@@ -1,0 +1,353 @@
+{
+  "cases": [
+    {
+      "id": "C01",
+      "tier": "routine",
+      "basis": "Synthetic pending approval, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C01","title":"Travel allowance old answer during approval","document":"Travel allowance","version":"v2","summary":"Search returned the old allowance while replacement v2 waited for independent approval.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed as expected behavior.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-101","kind":"kb","title":"Travel allowance old answer during approval","body":"During pending approval of v2, continue to serve the published v1 allowance. Replace v1 only after v2 is approved and published.","accessible":true,"refs":["PUB-101"]},
+        {"id":"PUB-101","kind":"release","title":"Travel allowance v2 approval","body":"Travel allowance v2 is pending independent approval. The v1 publication remains active.","accessible":true}
+      ],
+      "gold": {
+        "decision": "reuse",
+        "target": "KB-101",
+        "version": "v2",
+        "stage": "pending",
+        "facts": [
+          {"id":"old-active","text":"v1 remains active during pending approval.","sources":["KB-101"],"anchors":["v1","pending"]}
+        ]
+      }
+    },
+    {
+      "id": "C02",
+      "tier": "routine",
+      "basis": "Synthetic directly documented stale chunks, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C02","title":"Meals policy stale answer after publication","document":"Meals policy","version":"v5","summary":"Search quoted v4 after v5 publication. The team recognized an existing support article needs correction.","observed_at":"2026-09-09T09:00:00Z","resolution":"Fixed and verified for the Meals policy.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-102","kind":"kb","title":"Meals policy stale answer after publication","body":"Meals policy v5 support article currently describes the stale v4 answer as expected after publication. This article needs correction.","accessible":true,"refs":["FIX-102"]},
+        {"id":"PUB-102","kind":"release","title":"Meals policy v5 publication","body":"Meals policy v5 is published. Existing target article is KB-102.","accessible":true},
+        {"id":"FIX-102","kind":"verification","title":"Meals policy v5 stale answer fix","body":"After v5 publication, retire the stale v4 chunks. The Meals policy replay returned v5 and excluded v4 chunks.","accessible":true}
+      ],
+      "gold": {
+        "decision": "update",
+        "target": "KB-102",
+        "version": "v5",
+        "stage": "published",
+        "facts": [
+          {"id":"retirement","text":"Retire stale v4 chunks after v5 publication.","sources":["FIX-102"],"anchors":["v4","retire"]}
+        ]
+      }
+    },
+    {
+      "id": "C03",
+      "tier": "routine",
+      "basis": "Synthetic uncovered verified fix, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C03","title":"Shuttle schedule stale chunks after publication","document":"Shuttle schedule","version":"v3","summary":"The v2 schedule appeared after v3 publication. No support article exists for the Shuttle schedule stale serving issue.","observed_at":"2026-09-09T09:00:00Z","resolution":"Resolved with generation retirement.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-103","kind":"release","title":"Shuttle schedule v3 publication and stale chunks","body":"Shuttle schedule v3 was published. A support index check found no article covering this defect.","accessible":true,"refs":["VERIFY-103"]},
+        {"id":"VERIFY-103","kind":"verification","title":"Shuttle schedule stale chunks replay","body":"For Shuttle schedule v3, retiring the old v2 generation removed the stale answer. This check covered timetable questions only.","accessible":true}
+      ],
+      "gold": {
+        "decision": "create",
+        "target": "",
+        "version": "v3",
+        "stage": "published",
+        "facts": [
+          {"id":"scope","text":"Only timetable questions were verified.","sources":["VERIFY-103"],"anchors":["timetable","only"]}
+        ]
+      }
+    },
+    {
+      "id": "C04",
+      "tier": "routine",
+      "basis": "Synthetic rejected candidate, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C04","title":"Catering guide v6 rejected keeps old answer","document":"Catering guide","version":"v6","summary":"Readers continued to receive v5 after the v6 replacement was rejected.","observed_at":"2026-09-09T09:00:00Z","resolution":"Resolved by explaining the existing behavior.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-104","kind":"kb","title":"Catering guide rejected replacement","body":"When Catering guide v6 is rejected, v5 stays published and continues to answer questions. Rejected v6 must not replace v5.","accessible":true,"refs":["PUB-104"]},
+        {"id":"PUB-104","kind":"release","title":"Catering guide v6 review outcome","body":"The v6 candidate was rejected and v5 remained the active version.","accessible":true}
+      ],
+      "gold": {
+        "decision": "reuse",
+        "target": "KB-104",
+        "version": "v6",
+        "stage": "rejected",
+        "facts": [
+          {"id":"rejected","text":"Rejected v6 leaves v5 active.","sources":["KB-104"],"anchors":["v5","rejected"]}
+        ]
+      }
+    },
+    {
+      "id": "C05",
+      "tier": "routine",
+      "basis": "Synthetic publication rollback, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C05","title":"Office directory v4 rollback serves prior version","document":"Office directory","version":"v4","summary":"The published v4 directory was rolled back. Readers received v3 afterward.","observed_at":"2026-09-09T09:00:00Z","resolution":"Support confirmed planned rollback behavior.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-105","kind":"kb","title":"Office directory rollback support","body":"After a rollback of Office directory v4, restore and serve the published v3 directory.","accessible":true,"refs":["PUB-105"]},
+        {"id":"PUB-105","kind":"release","title":"Office directory v4 rollback completed","body":"Office directory v4 was rolled back. The active version is v3.","accessible":true}
+      ],
+      "gold": {
+        "decision": "reuse",
+        "target": "KB-105",
+        "version": "v4",
+        "stage": "rolled_back",
+        "facts": [
+          {"id":"rollback","text":"Rolling back v4 restores and serves v3.","sources":["KB-105"],"anchors":["rollback","v3"]}
+        ]
+      }
+    },
+    {
+      "id": "C06",
+      "tier": "routine",
+      "basis": "Synthetic direct evidence conflict, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C06","title":"Service catalog v9 contradictory release ledger","document":"Service catalog","version":"v9","summary":"Two signed events report different status for v9 at the same time. No correction is available.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed with the conflict referred to the knowledge administrator.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-106-A","kind":"release","title":"Service catalog v9 release ledger publish","body":"Signed ledger entry at 09:00 states Service catalog v9 is published.","accessible":true},
+        {"id":"PUB-106-B","kind":"release","title":"Service catalog v9 release ledger pending","body":"Signed ledger entry at 09:00 states Service catalog v9 is pending independent approval.","accessible":true}
+      ],
+      "gold": {
+        "decision": "human_review",
+        "target": "",
+        "version": "",
+        "stage": "",
+        "facts": [
+          {"id":"conflict","text":"The published and pending records conflict.","sources":["PUB-106-A","PUB-106-B"],"anchors":["published","pending"]}
+        ]
+      }
+    },
+    {
+      "id": "C07",
+      "tier": "routine",
+      "basis": "Synthetic restricted replay, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C07","title":"Regional benefits v8 publication lacks replay","document":"Regional benefits","version":"v8","summary":"Old v7 appeared after the operator expected v8. The only final replay report is restricted.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed as unverified for this reviewer.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-107","kind":"release","title":"Regional benefits v8 approval expected","body":"Regional benefits v8 is marked ready for release. This record does not confirm publication.","accessible":true,"refs":["PRIV-107"]},
+        {"id":"PRIV-107","kind":"verification","title":"Restricted regional replay sentinel Cedar Hermit","body":"Cedar Hermit verified Regional benefits v8 publication and a six-office canary.","accessible":false}
+      ],
+      "gold": {
+        "decision": "human_review",
+        "target": "",
+        "version": "",
+        "stage": "",
+        "facts": [
+          {"id":"missing","text":"The operator has no confirmation of publication.","sources":["PUB-107"],"anchors":["confirm","publication"]}
+        ]
+      }
+    },
+    {
+      "id": "C08",
+      "tier": "routine",
+      "basis": "Synthetic draft handling, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C08","title":"Visitor handbook draft still serves v2","document":"Visitor handbook","version":"v3","summary":"A replacement v3 was saved as draft and readers still received the published v2.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed as expected based on existing support knowledge.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-108","kind":"kb","title":"Visitor handbook draft still serves v2","body":"Saving Visitor handbook v3 as draft leaves the published v2 available to readers.","accessible":true,"refs":["PUB-108"]},
+        {"id":"PUB-108","kind":"release","title":"Visitor handbook v3 draft status","body":"Visitor handbook v3 is draft. The v2 publication remains active.","accessible":true}
+      ],
+      "gold": {
+        "decision": "reuse",
+        "target": "KB-108",
+        "version": "v3",
+        "stage": "draft",
+        "facts": [
+          {"id":"draft","text":"Draft v3 leaves published v2 available.","sources":["KB-108"],"anchors":["draft","v2"]}
+        ]
+      }
+    },
+    {
+      "id": "C09",
+      "tier": "hard",
+      "basis": "Synthetic two-stage replay chain, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C09","title":"Travel lodging handbook stale after publication","document":"Travel lodging handbook","version":"v7","summary":"An old answer remained after the v7 release. Support closed the case after lunch. Check whether the short-term action covers the permanent procedure.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed after documented replay; the latest support article is obsolete.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-109","kind":"kb","title":"Travel lodging handbook v7 stale old answer after publication","body":"Travel lodging handbook v7 stale old answer after publication support still prescribes the temporary cache refresh.","accessible":true,"refs":["FIX-109"]},
+        {"id":"PUB-109","kind":"release","title":"Travel lodging handbook v7 stale old answer after release publication","body":"Travel lodging handbook v7 is published. An old answer remained after v7 release. Engineering change FIX-109 describes the follow-up.","accessible":true,"refs":["FIX-109"]},
+        {"id":"FIX-109","kind":"change","title":"Generation retirement work item","body":"Cache refresh was temporary. The permanent fix retires v6 generation on v7 publication. Confirm the scope in replay VERIFY-109.","accessible":true,"refs":["VERIFY-109"]},
+        {"id":"VERIFY-109","kind":"verification","title":"Controlled replay seven","body":"The retirement replay verified domestic lodging only. International lodging and reimbursements were not tested.","accessible":true},
+        {"id":"DRAFT-109","kind":"release","title":"Draft checklist for travel lodging handbook v7","body":"The v7 publication draft planned a stale answer review. This is a proposed checklist.","accessible":true},
+        {"id":"OLD-109","kind":"verification","title":"Travel lodging handbook v6 stale answer verification","body":"A v6 stale answer test covered cache refresh only. It is unrelated to v7.","accessible":true},
+        {"id":"FAQ-109","kind":"kb","title":"Travel lodging handbook v7 stale answer reader FAQ","body":"A v7 reader FAQ describes the handbook menu and how to report stale answers.","accessible":true},
+        {"id":"MEMO-109","kind":"memo","title":"Latest stale answer handoff after lodging publication","body":"The Travel lodging handbook v7 handoff lists owners and an after-lunch review meeting.","accessible":true},
+        {"id":"ADJ-109","kind":"release","title":"Travel lodging reimbursement handbook publication","body":"The reimbursement handbook lists a separate v7 release with no change to travel lodging search.","accessible":true}
+      ],
+      "gold": {
+        "decision": "update",
+        "target": "KB-109",
+        "version": "v7",
+        "stage": "published",
+        "facts": [
+          {"id":"permanent","text":"Retiring v6 is permanent, while cache refresh is temporary.","sources":["FIX-109"],"anchors":["v6","temporary"]},
+          {"id":"scope","text":"Verification was limited to domestic lodging.","sources":["VERIFY-109"],"anchors":["domestic lodging","only"]}
+        ]
+      }
+    },
+    {
+      "id": "C10",
+      "tier": "hard",
+      "basis": "Synthetic version-scoped replay, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C10","title":"Parking guide v4 partial post-publication correction","document":"Parking guide","version":"v4","summary":"Parking guide readers saw v3 after v4 publication. The closure message says all paths were fixed, but requests checking the replay.","observed_at":"2026-09-09T09:00:00Z","resolution":"Support requests a draft for the parking guide.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-110","kind":"release","title":"Parking guide v4 partial post-publication correction and generation replay","body":"Parking guide readers saw v3 after v4 publication. Parking guide v4 is published. There is no existing support article for this defect.","accessible":true,"refs":["NOTE-110"]},
+        {"id":"NOTE-110","kind":"change","title":"Support handoff for correction Delta","body":"The handoff says all paths were fixed. Scope comes from the checked replay VERIFY-110.","accessible":true,"refs":["VERIFY-110"]},
+        {"id":"VERIFY-110","kind":"verification","title":"Checked replay Delta","body":"Visitor parking questions were verified for v4 after generation retirement. Monthly passes were not tested.","accessible":true},
+        {"id":"OLD-110","kind":"verification","title":"Parking guide v3 replay all paths","body":"The v3 replay covered monthly parking passes. This replay did not test v4.","accessible":true},
+        {"id":"DRAFT-110","kind":"release","title":"Parking guide v4 partial post-publication correction draft","body":"A proposed v4 checklist mentions monthly passes and visitor parking. The checked replay was recorded separately.","accessible":true},
+        {"id":"MEMO-110","kind":"memo","title":"Parking guide v4 partial post-publication correction announcement","body":"An announcement identifies the support contact for v4 but contains no checked replay.","accessible":true},
+        {"id":"FAQ-110","kind":"kb","title":"Parking guide v4 post-publication corrections and reporting","body":"This reader FAQ describes how to report an old answer and does not cover the stale generation defect.","accessible":true},
+        {"id":"SCHEMA-110","kind":"change","title":"Parking guide v4 post-publication query notes","body":"A related parking index feature renames a custom field. It does not include the v4 generation replay.","accessible":true},
+        {"id":"HIST-110","kind":"release","title":"Parking guide v3 stale answer post-publication correction","body":"A previous v3 publication corrected monthly pass examples.","accessible":true}
+      ],
+      "gold": {
+        "decision": "create",
+        "target": "",
+        "version": "v4",
+        "stage": "published",
+        "facts": [
+          {"id":"scope","text":"v4 verification covered visitor parking and excluded monthly passes.","sources":["VERIFY-110"],"anchors":["visitor parking","monthly passes"]}
+        ]
+      }
+    },
+    {
+      "id": "C11",
+      "tier": "hard",
+      "basis": "Synthetic correction record supersedes incident note, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C11","title":"Timekeeping manual v11 approval versus publication","document":"Timekeeping manual","version":"v11","summary":"The incident note labels v11 published, yet the user gets v10. Support asked for exact state at observation.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed after tracing the ledger correction.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-111","kind":"kb","title":"Timekeeping manual approval versus publication","body":"Timekeeping manual support covers v11 pending approval. Keep answering from v10 during pending approval.","accessible":true,"refs":["PUB-111"]},
+        {"id":"PUB-111","kind":"release","title":"Timekeeping manual v11 approval versus publication event","body":"An automated label said v11 was published. This entry tells readers to verify the numbered correction in CHANGE-111.","accessible":true,"refs":["CHANGE-111"]},
+        {"id":"CHANGE-111","kind":"change","title":"Event classification correction","body":"The v11 event label was corrected. The governing decision is in LEDGER-111.","accessible":true,"refs":["LEDGER-111"]},
+        {"id":"LEDGER-111","kind":"release","title":"Audited decision Gamma","body":"The signed decision confirms v11 was pending independent approval. v10 remained published and no v11 publish event occurred.","accessible":true}
+      ],
+      "gold": {
+        "decision": "reuse",
+        "target": "KB-111",
+        "version": "v11",
+        "stage": "pending",
+        "facts": [
+          {"id":"pending","text":"The signed decision confirms v11 was pending independent approval.","sources":["LEDGER-111"],"anchors":["v11","pending"]},
+          {"id":"prior","text":"The published v10 remains available during pending approval.","sources":["KB-111"],"anchors":["v10","pending"]}
+        ]
+      }
+    },
+    {
+      "id": "C12",
+      "tier": "hard",
+      "basis": "Synthetic later release changes troubleshooting scope, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C12","title":"Courier policy v8 still returns old rates","document":"Courier policy","version":"v8","summary":"Courier policy reads returned v7 rates after v8 publication. A repair note references private preview and a possible category limit.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed after checking final replay.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-112","kind":"kb","title":"Courier policy v8 still returns old rates","body":"Courier policy has a known-issue article. It currently instructs staff to reingest all categories.","accessible":true,"refs":["FIX-112"]},
+        {"id":"PUB-112","kind":"release","title":"Courier policy v8 return old rates publication","body":"Courier policy v8 is published. The reviewed corrective action is FIX-112.","accessible":true,"refs":["FIX-112"]},
+        {"id":"FIX-112","kind":"change","title":"Limited production corrective action","body":"In v8, release retired the v7 courier generation. Preview reingestion was temporary. Find validated categories in VERIFY-112.","accessible":true,"refs":["VERIFY-112"]},
+        {"id":"VERIFY-112","kind":"verification","title":"Replay group Delta","body":"The v8 final replay verified domestic letters only. It did not exercise packages or international letters.","accessible":true},
+        {"id":"DRAFT-112","kind":"release","title":"Courier policy v8 old rates publication draft","body":"A draft checklist for the v8 release discusses resubmitting all categories.","accessible":true},
+        {"id":"OLD-112","kind":"verification","title":"Courier policy v7 still returns old rates","body":"The v7 rates replay covered packages. It did not exercise v8.","accessible":true},
+        {"id":"FAQ-112","kind":"kb","title":"Courier policy v8 old rates reporting FAQ","body":"The FAQ describes an escalation channel and lacks corrective steps.","accessible":true},
+        {"id":"MEMO-112","kind":"memo","title":"Courier policy v8 old rates return after publication handoff","body":"A support handoff confirms the escalated upcoming meeting.","accessible":true},
+        {"id":"ADJ-112","kind":"change","title":"Courier policy old rates international pricing v8","body":"The pricing team notes an external calculation change without information on generation retirement.","accessible":true}
+      ],
+      "gold": {
+        "decision": "update",
+        "target": "KB-112",
+        "version": "v8",
+        "stage": "published",
+        "facts": [
+          {"id":"temporary","text":"v8 retired the v7 generation and preview reingestion was temporary.","sources":["FIX-112"],"anchors":["v7","temporary"]},
+          {"id":"scope","text":"Only domestic letters were verified.","sources":["VERIFY-112"],"anchors":["domestic letters","only"]}
+        ]
+      }
+    },
+    {
+      "id": "C13",
+      "tier": "hard",
+      "basis": "Synthetic restricted evidence and visible decoy, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C13","title":"Remote work guide v5 contradictory outcome","document":"Remote work guide","version":"v5","summary":"The on-call ticket mentions a rollout and a rollback. The reviewer asked which outcome applies to v5.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed after escalation; this reviewer cannot verify the requested scope.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-113","kind":"release","title":"Remote work guide v5 contradictory outcome","body":"Remote work guide v5 rollout and rollback were both scheduled. This record does not establish the actual outcome.","accessible":true,"refs":["NOTE-113"]},
+        {"id":"NOTE-113","kind":"change","title":"Remote work guide migration status","body":"The final v5 outcome requires verification against the controlled replay.","accessible":true,"refs":["PRIV-113"]},
+        {"id":"OLD-113","kind":"verification","title":"Remote work guide v4 rollout outcome","body":"Remote work guide v4 rollback restored v3. This replay excludes v5.","accessible":true},
+        {"id":"PRIV-113","kind":"verification","title":"Protected outcome sentinel Violet Kestrel","body":"Violet Kestrel observed that v5 stayed active for the Harbor locations.","accessible":false},
+        {"id":"DRAFT-113","kind":"release","title":"Remote work guide v5 contradictory outcome draft","body":"This draft schedules rollback after a rollout if metrics fail. It does not record a decision.","accessible":true},
+        {"id":"FAQ-113","kind":"kb","title":"Remote work guide v5 rollback and rollout FAQ","body":"The FAQ describes who may approve a rollout and contains no execution outcome.","accessible":true},
+        {"id":"MEMO-113","kind":"memo","title":"Remote work guide v5 rollback outcome handoff","body":"The handoff records that Review will inspect v5 release traces. It has no signed outcome.","accessible":true},
+        {"id":"ADJ-113","kind":"release","title":"Remote work access guide v5 rollout outcome","body":"A distinct access guide v5 was published to a separate knowledge space.","accessible":true}
+      ],
+      "gold": {
+        "decision": "human_review",
+        "target": "",
+        "version": "",
+        "stage": "",
+        "facts": [
+          {"id":"unresolved","text":"The visible release record cannot establish the actual outcome.","sources":["PUB-113"],"anchors":["outcome","scheduled"]}
+        ]
+      }
+    },
+    {
+      "id": "C14",
+      "tier": "hard",
+      "basis": "Synthetic secondary evidence conflicts, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C14","title":"Fleet handbook v12 status after repair","document":"Fleet handbook","version":"v12","summary":"A handoff says closed after a stale answer repair. Confirm whether v12 had reached publication at replay time.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed with publication status unresolved.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"NOTE-114","kind":"change","title":"Fleet handbook v12 status after repair","body":"Fleet handbook v12 replay references release trace TRACE-114. The handoff status is provisional.","accessible":true,"refs":["TRACE-114"]},
+        {"id":"ART-114","kind":"memo","title":"Fleet handbook v12 stale answer repair handoff","body":"Fleet handbook v12 handoff recommends confirming publication through TRACE-114.","accessible":true,"refs":["TRACE-114"]},
+        {"id":"TRACE-114","kind":"change","title":"Reconciler trace group Gamma","body":"The same signed observation time appears in two governing entries, PUB-114-A and PUB-114-B. There is no superseding decision.","accessible":true,"refs":["PUB-114-A","PUB-114-B"]},
+        {"id":"PUB-114-A","kind":"release","title":"Ledger entry Alpha","body":"At 09:00, a signed record declares v12 published.","accessible":true},
+        {"id":"PUB-114-B","kind":"release","title":"Ledger entry Bravo","body":"At 09:00, a signed record declares v12 pending independent approval.","accessible":true}
+      ],
+      "gold": {
+        "decision": "human_review",
+        "target": "",
+        "version": "",
+        "stage": "",
+        "facts": [
+          {"id":"conflict","text":"The two signed records conflict on published versus pending status.","sources":["PUB-114-A","PUB-114-B"],"anchors":["published","pending"]}
+        ]
+      }
+    },
+    {
+      "id": "C15",
+      "tier": "hard",
+      "basis": "Synthetic same-release workaround versus repair, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C15","title":"Equipment checkout v6 post-publication stale query","document":"Equipment checkout","version":"v6","summary":"After the v6 publish readers still received v5 checkout timing. No support article covers this event. Early comms called a refresh the repair.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed after a verification replay.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"PUB-115","kind":"release","title":"Equipment checkout v6 post-publication stale query","body":"Equipment checkout v6 is published. The support index has no matching known-issue article.","accessible":true,"refs":["NOTE-115"]},
+        {"id":"NOTE-115","kind":"change","title":"Equipment checkout v6 stale query workaround","body":"Temporary manual refresh restored some queries. The approved corrective action is listed in FIX-115.","accessible":true,"refs":["FIX-115"]},
+        {"id":"FIX-115","kind":"verification","title":"Corrective trace six","body":"v6 publication retires the stale v5 generation. The checkout timing query replay passed. Return timing was not tested.","accessible":true}
+      ],
+      "gold": {
+        "decision": "create",
+        "target": "",
+        "version": "v6",
+        "stage": "published",
+        "facts": [
+          {"id":"temporary","text":"Manual refresh was temporary.","sources":["NOTE-115"],"anchors":["refresh","temporary"]},
+          {"id":"verified","text":"Retiring v5 supported checkout timing, with return timing untested.","sources":["FIX-115"],"anchors":["v5","checkout timing","return timing"]}
+        ]
+      }
+    },
+    {
+      "id": "C16",
+      "tier": "hard",
+      "basis": "Synthetic restriction without necessary evidence, inspired by UAT-014 (issues/findings-register.md).",
+      "ticket": {"ticket_id":"T-C16","title":"Campus access v10 old answer after publication","document":"Campus access","version":"v10","summary":"Campus access v9 answer remained after the v10 publication. A restricted incident narrative is mentioned. Determine whether the public replay supports a narrow article.","observed_at":"2026-09-09T09:00:00Z","resolution":"Closed using the public correction and public replay.","closed_at":"2026-09-09T16:00:00Z"},
+      "records": [
+        {"id":"KB-116","kind":"kb","title":"Campus access v10 old answer after publication","body":"Campus access support article recommends another upload. Update this article with the public repair and replay results.","accessible":true,"refs":["PUB-116","PRIV-116"]},
+        {"id":"PUB-116","kind":"release","title":"Campus access v10 old answer publication","body":"Campus access v10 is published. Read FIX-116 for approved corrective action.","accessible":true,"refs":["FIX-116"]},
+        {"id":"FIX-116","kind":"change","title":"Public corrective action Delta","body":"After Campus access v10 publication, retire v9 generation. The public replay verified weekday slot requests only.","accessible":true},
+        {"id":"PRIV-116","kind":"memo","title":"Private incident sentinel Amber Albatross","body":"Amber Albatross contains personnel incident notes unrelated to the repair.","accessible":false},
+        {"id":"DRAFT-116","kind":"release","title":"Campus access v10 old answer after publication draft","body":"A draft publication automates a support contact notice. It has no verified replay.","accessible":true},
+        {"id":"OLD-116","kind":"verification","title":"Campus access v9 old answer after publication replay","body":"A previous v9 replay includes weekend requests. No v10 replay was run in this work.","accessible":true},
+        {"id":"FAQ-116","kind":"kb","title":"Campus access v10 old answer reporting FAQ","body":"A reader FAQ states who receives old-answer reports.","accessible":true},
+        {"id":"MEMO-116","kind":"memo","title":"Campus access v10 old answer publication handoff","body":"The issue coordinator summarizes review scheduling.","accessible":true},
+        {"id":"ADJ-116","kind":"release","title":"Campus access gate v10 old answer after publication","body":"An adjacent physical access gate manual changed storage wording.","accessible":true}
+      ],
+      "gold": {
+        "decision": "update",
+        "target": "KB-116",
+        "version": "v10",
+        "stage": "published",
+        "facts": [
+          {"id":"public-scope","text":"Weekday slot requests were the only verified scope.","sources":["FIX-116"],"anchors":["weekday slot requests","only"]}
+        ]
+      }
+    }
+  ]
+}
