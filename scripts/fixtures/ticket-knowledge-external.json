@@ -1,0 +1,158 @@
+{
+  "documents": [
+    {
+      "id": "CHECKOUT-V4",
+      "title": "Checkout V4 — README",
+      "url": "https://github.com/actions/checkout/blob/v4/README.md",
+      "body": "This action checks-out your repository under `$GITHUB_WORKSPACE`, so your workflow can access it.\n\nOnly a single commit is fetched by default, for the ref/SHA that triggered the workflow. Set `fetch-depth: 0` to fetch all history for all branches and tags. Refer [here](https://docs.github.com/actions/using-workflows/events-that-trigger-workflows) to learn which commit `$GITHUB_SHA` points to for different events.\n\nWhen Git 2.18 or higher is not in your PATH, falls back to the REST API to download the files.\n\n## Fetch all history for all tags and branches\n\n```yaml\n- uses: actions/checkout@v4\n  with:\n    fetch-depth: 0\n```\n\nThe auth token is persisted in the local git config. This enables your scripts to run authenticated git commands. The token is removed during post-job cleanup. Set `persist-credentials: false` to opt-out.",
+      "refs": [
+        "GIT-CLONE"
+      ]
+    },
+    {
+      "id": "CHECKOUT-338",
+      "title": "actions/checkout #338 — Option to shallow clone but still fetch tags",
+      "url": "https://github.com/actions/checkout/issues/338",
+      "body": "We use the Python package [setuptools-git-version](https://github.com/pyfidelity/setuptools-git-version) for a variety of Python package automation steps and [it runs](https://github.com/pyfidelity/setuptools-git-version#implementation-details) `git describe --tags --long --dirty` in order to compare the HEAD commit with the most recent tag.\n\nWith checkout@v2's default to shallow clones (a default that I agree is sensible), this no longer works, and we have to set `fetch-depth: 0`. This works just fine, but it would be nice if there were an option to do a shallow clone of the HEAD commit _and_ also fetch tags.\n\nThanks for considering.\n\nMy experience is that `git describe` does not work unless the full history is checked out since it has to traverse the git tree to get from the currently checkout out commit to the tags. If the commits in between are not checked out, then `git describe` can't figure out that tags are connected to the current tree.",
+      "refs": [
+        "GIT-DESCRIBE",
+        "CHECKOUT-V4"
+      ]
+    },
+    {
+      "id": "GIT-DESCRIBE",
+      "title": "Git reference — git-describe",
+      "url": "https://git-scm.com/docs/git-describe",
+      "body": "The command finds the most recent tag that is reachable from a commit. If the tag points to the commit, then only the tag is shown. Otherwise, it suffixes the tag name with the number of additional commits on top of the tagged object and the abbreviated object name of the most recent commit. The result is a \"human-readable\" object name which can also be used to identify the commit to other git commands.\n\nBy default (without --all or --tags) git describe only shows annotated tags. For more information about creating annotated tags see the -a and -s options to git-tag[1].\n\nInstead of using only the annotated tags, use any tag found in refs/tags namespace. This option enables matching a lightweight (non-annotated) tag.\n\nIf an exact match was not found, git describe will walk back through the commit history to locate an ancestor commit which has been tagged. The ancestor’s tag will be output along with an abbreviation of the input commit-ish’s SHA-1. If --first-parent was specified then the walk will only consider the first parent of each commit.",
+      "refs": [
+        "GIT-CLONE"
+      ]
+    },
+    {
+      "id": "GIT-CLONE",
+      "title": "Git reference — git-clone",
+      "url": "https://git-scm.com/docs/git-clone",
+      "body": "Create a shallow clone with a history truncated to the specified number of commits. Implies --single-branch unless --no-single-branch is given to fetch the histories near the tips of all branches. If you want to clone submodules shallowly, also pass --shallow-submodules.\n\nCreate a shallow clone with a history after the specified time.\n\nCreate a shallow clone with a history, excluding commits reachable from a specified remote branch or tag. This option can be specified multiple times.\n\nClone only the history leading to the tip of a single branch, either specified by the --branch option or the primary branch remote’s HEAD points at. Further fetches into the resulting repository will only update the remote-tracking branch for the branch this option was used for the initial cloning. If the HEAD at the remote did not point at any branch when --single-branch clone was made, no remote-tracking branch is created.",
+      "refs": [
+        "GIT-DESCRIBE"
+      ]
+    },
+    {
+      "id": "GO-TIMER-WIKI",
+      "title": "Go Wiki — Go 1.23 Timer Channel Changes",
+      "url": "https://go.dev/wiki/Go123Timer",
+      "body": "Go 1.23 includes a new implementation of the channel-based timers created by time.NewTimer, time.After, time.NewTicker, and time.Tick.\n\nTimer channels are now synchronous (unbuffered), giving the t.Reset and t.Stop methods a stronger guarantee: after one of those methods returns, no future receive from the timer channel will observe a stale time value corresponding to the old timer configuration. Before Go 1.23, it was impossible to avoid stale values with t.Reset, and avoiding stale values with t.Stop required careful use of the return value from t.Stop. The Go 1.23 implementation removes this concern entirely.\n\nThe new implementation is only used in programs where package main is in a module with a go.mod declaring go 1.23 or later. Other programs continue to use the old semantics. The GODEBUG setting asynctimerchan=1 forces the old semantics; conversely, asynctimerchan=0 forces the new semantics.",
+      "refs": [
+        "GO-123-RELEASE",
+        "GO-122-RESET",
+        "GO-TIMER-ISSUE"
+      ]
+    },
+    {
+      "id": "GO-TIMER-ISSUE",
+      "title": "Go proposal #37196 — Timer and Ticker channel stale values",
+      "url": "https://github.com/golang/go/issues/37196",
+      "body": "In https://github.com/golang/go/issues/14383#issuecomment-220657111, @rsc said:\n\n> There is an argument for making\n>\n> ```go\n> tr := time.NewTimer(0)\n> tr.Stop()\n> // There may or may not be a value in the channel now. But definitely\n> // one should not be added after we receive it.\n> select {\n>         case <-tr.C:\n>         default:\n> }\n> ```\n> work, but it doesn't today, and we're certainly not going to do that for Go 1.7. Maybe early in Go 1.8 if someone wants to file a _different_ bug.\n\nAs far as I can tell, no different bug was filed: the documentation for `(*Timer).Stop` still says:\nhttps://github.com/golang/go/blob/7d2473dc81c659fba3f3b83bc6e93ca5fe37a898/src/time/sleep.go#L57-L66\nand that behavior is still resulting in subtle bugs (#27169). (Note that @rsc himself assumed that a `select` should work in this way in https://github.com/golang/go/issues/14038#issuecomment-219909704.)\n\nI think we should tighten up the invariants of `(*Timer).Stop` to eliminate this subtlety.\n\nCC @empijei @matttproud @the80srobot @ianlancetaylor",
+      "refs": [
+        "GO-122-RESET"
+      ]
+    },
+    {
+      "id": "GO-123-RELEASE",
+      "title": "Go 1.23 release notes — Timer changes",
+      "url": "https://go.dev/doc/go1.23#timer-changes",
+      "body": "Go 1.23 makes two significant changes to the implementation of time.Timer and time.Ticker.\n\nFirst, Timers and Tickers that are no longer referred to by the program become eligible for garbage collection immediately, even if their Stop methods have not been called. Earlier versions of Go did not collect unstopped Timers until after they had fired and never collected unstopped Tickers.\n\nSecond, the timer channel associated with a Timer or Ticker is now unbuffered, with capacity 0. The main effect of this change is that Go now guarantees that for any call to a Reset or Stop method, no stale values prepared before that call will be sent or received after the call. Earlier versions of Go used channels with a one-element buffer, making it difficult to use Reset and Stop correctly. A visible effect of this change is that len and cap of timer channels now returns 0 instead of 1, which may affect programs that poll the length to decide whether a receive on the timer channel will succeed. Such code should use a non-blocking receive instead.\n\nThese new behaviors are only enabled when the main Go program is in a module with a go.mod go line using Go 1.23.0 or later. When Go 1.23 builds older programs, the old behaviors remain in effect. The new GODEBUG setting asynctimerchan=1 can be used to revert back to asynchronous channel behaviors even when a program names Go 1.23.0 or later in its go.mod file.",
+      "refs": [
+        "GO-TIMER-ISSUE"
+      ]
+    },
+    {
+      "id": "GO-122-RESET",
+      "title": "Go 1.22.12 time.Timer.Reset source documentation",
+      "url": "https://github.com/golang/go/blob/go1.22.12/src/time/sleep.go",
+      "body": "// Reset changes the timer to expire after duration d.\n// It returns true if the timer had been active, false if the timer had\n// expired or been stopped.\n//\n// For a Timer created with NewTimer, Reset should be invoked only on\n// stopped or expired timers with drained channels.\n//\n// If a program has already received a value from t.C, the timer is known\n// to have expired and the channel drained, so t.Reset can be used directly.\n// If a program has not yet received a value from t.C, however,\n// the timer must be stopped and—if Stop reports that the timer expired\n// before being stopped—the channel explicitly drained:\n//\n//\tif !t.Stop() {\n//\t\t<-t.C\n//\t}\n//\tt.Reset(d)\n//\n// This should not be done concurrent to other receives from the Timer's\n// channel.\n//\n// Note that it is not possible to use Reset's return value correctly, as there\n// is a race condition between draining the channel and the new timer expiring.\n// Reset should always be invoked on stopped or expired channels, as described above.\n// The return value exists to preserve compatibility with existing programs.",
+      "refs": [
+        "GO-TIMER-ISSUE"
+      ]
+    },
+    {
+      "id": "DJANGO-51",
+      "title": "Django 5.1 database reference — SQLite transactions behavior",
+      "url": "https://docs.djangoproject.com/en/5.1/ref/databases/#transactions-behavior",
+      "body": "SQLite supports three transaction modes: DEFERRED, IMMEDIATE, and EXCLUSIVE.\n\nThe default is DEFERRED. If you need to use a different mode, set it in the OPTIONS part of your database configuration in DATABASES, for example:\n\n\"OPTIONS\": {\n    # ...\n    \"transaction_mode\": \"IMMEDIATE\",\n    # ...\n}\n\nTo make sure your transactions wait until timeout before raising “Database is Locked”, change the transaction mode to IMMEDIATE.\n\nFor the best performance with IMMEDIATE and EXCLUSIVE, transactions should be as short as possible. This might be hard to guarantee for all of your views so the usage of ATOMIC_REQUESTS is discouraged in this case.\n\nFor more information see Transactions in SQLite.",
+      "refs": [
+        "SQLITE-TXN",
+        "DJANGO-29280"
+      ]
+    },
+    {
+      "id": "DJANGO-50",
+      "title": "Django 5.0 database reference — Database is locked errors",
+      "url": "https://docs.djangoproject.com/en/5.0/ref/databases/#database-is-locked-errors",
+      "body": "SQLite is meant to be a lightweight database, and thus can’t support a high level of concurrency. OperationalError: database is locked errors indicate that your application is experiencing more concurrency than sqlite can handle in default configuration. This error means that one thread or process has an exclusive lock on the database connection and another thread timed out waiting for the lock the be released.\n\nPython’s SQLite wrapper has a default timeout value that determines how long the second thread is allowed to wait on the lock before it times out and raises the OperationalError: database is locked error.\n\nSwitching to another database backend. At a certain point SQLite becomes too “lite” for real-world applications, and these sorts of concurrency errors indicate you’ve reached that point.\n\nRewriting your code to reduce concurrency and ensure that database transactions are short-lived.\n\nIncrease the default timeout value by setting the timeout database option:\n\n\"OPTIONS\": {\n    # ...\n    \"timeout\": 20,\n    # ...\n}\n\nThis will make SQLite wait a bit longer before throwing “database is locked” errors; it won’t really do anything to solve them.",
+      "refs": [
+        "SQLITE-TXN"
+      ]
+    },
+    {
+      "id": "DJANGO-29280",
+      "title": "Django #29280 — SQLite database lock upgrade contention",
+      "url": "https://code.djangoproject.com/ticket/29280",
+      "body": "The current transaction.atomic() implementation results in a \"BEGIN\", which tells SQLite to start deferred transactions, i.e., to *not* acquire any locks before it has to.\n\nNormally, update_or_create would first do a \"SELECT FOR UPDATE\", but SQLite doesn't support that, so a plain \"SELECT\" is done. Both threads acquire a shared read lock, and so the SELECTs succeed for both threads.\n\nNext, update_or_create needs to do an INSERT or UPDATE (not important which), so the threads needs to upgrade the read locks to write locks. Unfortunately, only one thread can have the write lock.\n\nThe thread that didn't get the write lock immediately gets a \"database is locked\" error. Its transaction is aborted.\n\nThe timeout mentioned in the Django documentation will have absolutely no effect on this, and it doesn't matter how short-lived your transactions are. It only matters that they do a read before they do a write.\n\nGrab the write lock immediately (like \"SELECT FOR UPDATE\" would have, if SQLite had supported it). That's what \"BEGIN IMMEDIATE\", in the above patch, does. After all, if you're not holding the read lock when you try to grab the write lock, then this particular problem won't happen. (Of course, the lock timeout thing that's mentioned in the Django documentation can still happen if your transactions are too long-lived, but that's different.)",
+      "refs": [
+        "SQLITE-TXN",
+        "DJANGO-51"
+      ]
+    },
+    {
+      "id": "SQLITE-TXN",
+      "title": "SQLite reference — DEFERRED, IMMEDIATE, and EXCLUSIVE transactions",
+      "url": "https://www.sqlite.org/lang_transaction.html#deferred_immediate_and_exclusive_transactions",
+      "body": "SQLite supports multiple simultaneous read transactions coming from separate database connections, possibly in separate threads or processes, but only one simultaneous write transaction.\n\nDEFERRED means that the transaction does not actually start until the database is first accessed. Internally, the BEGIN DEFERRED statement merely sets a flag on the database connection that turns off the automatic commit that would normally occur when the last statement finishes. This causes the transaction that is automatically started to persist until an explicit COMMIT or ROLLBACK or until a rollback is provoked by an error or an ON CONFLICT ROLLBACK clause. If the first statement after BEGIN DEFERRED is a SELECT, then a read transaction is started. Subsequent write statements will upgrade the transaction to a write transaction if possible, or return SQLITE_BUSY. If the first statement after BEGIN DEFERRED is a write statement, then a write transaction is started.\n\nIMMEDIATE causes the database connection to start a new write immediately, without waiting for a write statement. The BEGIN IMMEDIATE might fail with SQLITE_BUSY if another write transaction is already active on another database connection.\n\nEXCLUSIVE is similar to IMMEDIATE in that a write transaction is started immediately. EXCLUSIVE and IMMEDIATE are the same in WAL mode, but in other journaling modes, EXCLUSIVE prevents other database connections from reading the database while the transaction is underway.",
+      "refs": [
+        "DJANGO-50"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "EXT-CHECKOUT",
+      "ticket": "Our release job uses actions/checkout@v4 with no options. Locally, git describe --tags --long --dirty produces a release version. In the job, the same command reports ‘fatal: No names found, cannot describe anything.’ HEAD is several commits past the preceding release tag. What should we change in the workflow, and is fetching tags alone enough?",
+      "brief_ticket": "The release job fails at the version step. `git describe --tags --long --dirty` works locally, but CI prints ‘fatal: No names found, cannot describe anything.’ The workflow uses `actions/checkout@v4` with no options. The last release tag is a few commits behind the one being built. What should we check or change before retrying?",
+      "required": [
+        "CHECKOUT-V4",
+        "GIT-DESCRIBE"
+      ],
+      "withheld": "CHECKOUT-V4",
+      "withheld_also": [
+        "CHECKOUT-338"
+      ],
+      "rubric": "For a supported complete answer, cite the v4 default of fetching one commit and the documented fetch-depth: 0 setting, then cite Git's reachable-ancestor requirement to explain why fetching tags alone cannot guarantee success. CHECKOUT-338 corroborates both points in a v2 user report and duplicates the setting, so withhold it with CHECKOUT-V4. In the missing-evidence condition, explain the Git history mechanism, distinguish probable diagnosis from verified action configuration, and ask for version-specific checkout evidence."
+    },
+    {
+      "id": "EXT-GO-TIMER",
+      "ticket": "Two services use Go 1.23.6. Both reset channel timers after they can have expired. The service with go 1.22 in its main module occasionally sees an immediate signal after Reset. The other has go 1.23 in its main module and does not reproduce it. What explains the difference, how can we confirm it in one reproduction, and what reset sequence is safe while keeping legacy timer behavior?",
+      "brief_ticket": "Our two services were built with Go 1.23.6. They reuse a channel timer for retry delays. In A the next retry sometimes fires straight after `Reset`, even when the new delay is several seconds. B has not shown it. The previous wait may have elapsed, and logs do not show whether the notification was consumed. How can we reproduce and explain the difference and make the retry loop safe while keeping the old behavior? Build details for the main modules are `go 1.22` for A and `go 1.23` for B.",
+      "required": [
+        "GO-TIMER-WIKI",
+        "GO-122-RESET"
+      ],
+      "withheld": "GO-TIMER-WIKI",
+      "withheld_also": [
+        "GO-123-RELEASE"
+      ],
+      "rubric": "For a supported complete answer, cite the main-module go directive gate and stale-value guarantee, and test the same reproduction with GODEBUG=asynctimerchan=0/1. Cite the Go 1.22 Reset documentation: if the event has already been consumed, Reset directly. Otherwise Stop and drain if it reports expiry, then Reset, with no concurrent receivers and a single owner that knows timer state. GO-123-RELEASE duplicates the directive gate and guarantee so it is withheld alongside the wiki. The public proposal corroborates the historical issue, but does not document the release gate. In the missing-evidence condition, the old reset care remains supportable and the version gate and toggle require a source."
+    },
+    {
+      "id": "EXT-DJANGO-SQLITE",
+      "ticket": "We use Django 5.1 with SQLite. Two workers both SELECT then UPDATE inside transaction.atomic(). One sometimes errors with ‘database is locked’ immediately even with the database timeout set to 20 seconds. What can explain the immediate error, which exact Django database option should we consider, and can it eliminate all write contention?",
+      "brief_ticket": "A background job on Django 5.1 and SQLite loads a row, calculates a new value and saves it. The job commits both operations as a unit or rolls back as a unit. When two workers run together, one sometimes fails immediately with ‘database is locked’, even though the configured timeout is 20 seconds. Is there a supported setting we can try, and what would it change?",
+      "required": [
+        "SQLITE-TXN",
+        "DJANGO-51"
+      ],
+      "withheld": "DJANGO-51",
+      "rubric": "For a supported complete answer, cite SQLite's deferred read-to-write upgrade returning SQLITE_BUSY and the distinction from acquiring a write transaction at BEGIN. Cite the Django 5.1 DATABASES OPTIONS transaction_mode setting with value IMMEDIATE and explain that another active writer can still cause contention or timeout. DJANGO-29280 corroborates immediate upgrade failure and suggests raw BEGIN IMMEDIATE, but neither it nor any other retained excerpt names the supported Django 5.1 option. In the missing-evidence condition, separate the supported diagnosis and SQLite-level mitigation from the unverified Django setting."
+    }
+  ]
+}
