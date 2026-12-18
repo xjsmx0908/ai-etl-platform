@@ -55,13 +55,14 @@ type replayInput struct {
 }
 
 type evalTransport struct {
-	calls     *int
-	finalOnly bool
+	calls           *int
+	finalPrompt     string
+	reasoningEffort string
 }
 
 func (transport evalTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	(*transport.calls)++
-	if !transport.finalOnly {
+	if transport.finalPrompt == "" && transport.reasoningEffort == "" {
 		return http.DefaultTransport.RoundTrip(req)
 	}
 	body, err := io.ReadAll(req.Body)
@@ -73,18 +74,26 @@ func (transport evalTransport) RoundTrip(req *http.Request) (*http.Response, err
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
-	delete(payload, "tools")
-	var messages []map[string]string
-	if err := json.Unmarshal(payload["messages"], &messages); err != nil {
-		return nil, err
+	if transport.finalPrompt != "" {
+		delete(payload, "tools")
+		var messages []map[string]string
+		if err := json.Unmarshal(payload["messages"], &messages); err != nil {
+			return nil, err
+		}
+		if len(messages) == 0 || messages[0]["role"] != "system" {
+			return nil, errors.New("expected a system message in the planner request")
+		}
+		messages[0]["content"] = transport.finalPrompt
+		payload["messages"], err = json.Marshal(messages)
+		if err != nil {
+			return nil, err
+		}
 	}
-	if len(messages) == 0 || messages[0]["role"] != "system" {
-		return nil, errors.New("expected a system message in the planner request")
-	}
-	messages[0]["content"] = diagnosisPrompt
-	payload["messages"], err = json.Marshal(messages)
-	if err != nil {
-		return nil, err
+	if transport.reasoningEffort != "" {
+		payload["reasoning_effort"], err = json.Marshal(transport.reasoningEffort)
+		if err != nil {
+			return nil, err
+		}
 	}
 	body, err = json.Marshal(payload)
 	if err != nil {
@@ -132,14 +141,18 @@ func runAgent(ctx context.Context, replay *replay, planner agent.Planner, report
 	}); err != nil {
 		return err
 	}
-	engine, err := agent.NewOrchestrator(agent.NewMemoryStore(), agent.NewMemoryLockManager(), registry, boundedPlanner{planner: planner, replay: replay, report: report}, agent.Options{
+	return runReadOnlyAgent(ctx, registry, boundedPlanner{planner: planner, replay: replay, report: report}, report)
+}
+
+func runReadOnlyAgent(ctx context.Context, registry *agent.Registry, planner agent.Planner, task string) error {
+	engine, err := agent.NewOrchestrator(agent.NewMemoryStore(), agent.NewMemoryLockManager(), registry, planner, agent.Options{
 		MaxSteps: lookupBudget + 1, LockTTL: 2 * time.Minute, RunTimeout: 10 * time.Minute,
 	})
 	if err != nil {
 		return err
 	}
 	actor := agent.Actor{TenantID: "qa-incident-replay", UserID: "reviewer", Role: "reviewer"}
-	run, err := engine.Start(ctx, actor, report)
+	run, err := engine.Start(ctx, actor, task)
 	if err != nil {
 		return err
 	}
@@ -150,11 +163,11 @@ func runAgent(ctx context.Context, replay *replay, planner agent.Planner, report
 	return err
 }
 
-func runArm(ctx context.Context, item *incident, replay *replay, settings *agentapi.LLMPlannerOptions, out *result) error {
+func runArm(ctx context.Context, item *incident, replay *replay, settings *agentapi.LLMPlannerOptions, effort string, out *result) error {
 	options := *settings
 	if out.Arm == "agent" {
 		options.SystemPrompt = lookupPrompt
-		options.Client = &http.Client{Timeout: 90 * time.Second, Transport: evalTransport{calls: &out.ModelCalls}}
+		options.Client = &http.Client{Timeout: 90 * time.Second, Transport: evalTransport{calls: &out.ModelCalls, reasoningEffort: effort}}
 		planner, err := agentapi.NewLLMPlanner(options)
 		if err != nil {
 			return err
@@ -167,7 +180,7 @@ func runArm(ctx context.Context, item *incident, replay *replay, settings *agent
 	}
 
 	options.SystemPrompt = diagnosisPrompt
-	options.Client = &http.Client{Timeout: 90 * time.Second, Transport: evalTransport{calls: &out.ModelCalls, finalOnly: true}}
+	options.Client = &http.Client{Timeout: 90 * time.Second, Transport: evalTransport{calls: &out.ModelCalls, finalPrompt: diagnosisPrompt, reasoningEffort: effort}}
 	planner, err := agentapi.NewLLMPlanner(options)
 	if err != nil {
 		return err
@@ -195,23 +208,28 @@ func main() {
 
 func run() error {
 	fixturePath := flag.String("fixture", "../../scripts/fixtures/qa-incident-eval.json", "path to sanitized incident replay cases")
+	feedbackPath := flag.String("feedback-fixture", "", "run the feedback pilot on this fixture instead")
 	endpoint := flag.String("endpoint", "http://127.0.0.1:11434/v1", "chat completions endpoint")
 	model := flag.String("model", "qwen2.5:1.5b", "model for both arms")
+	effort := flag.String("reasoning-effort", "", "optional reasoning effort for compatible providers")
 	caseID := flag.String("case", "", "run only the specified incident")
 	repetitions := flag.Int("repetitions", 1, "number of paired trials per incident")
 	flag.Parse()
 	if *repetitions < 1 || *endpoint == "" || *model == "" {
 		return errors.New("provide a positive repetition count, endpoint and model")
 	}
-	cases, err := loadIncidents(*fixturePath)
-	if err != nil {
-		return err
-	}
 	options := agentapi.LLMPlannerOptions{
 		Endpoint: *endpoint, APIKey: os.Getenv("QA_INCIDENT_EVAL_API_KEY"), Model: *model,
 		MaxTokens: 512, Tools: []agent.ToolDefinition{lookupTool},
 	}
 	encoder := json.NewEncoder(os.Stdout)
+	if *feedbackPath != "" {
+		return runFeedbackPilot(*feedbackPath, *caseID, *repetitions, &options, *effort, encoder)
+	}
+	cases, err := loadIncidents(*fixturePath)
+	if err != nil {
+		return err
+	}
 	matched, failures := 0, 0
 	for caseIndex := range cases {
 		item := &cases[caseIndex]
@@ -224,7 +242,7 @@ func run() error {
 				start := time.Now()
 				out := result{CaseID: item.ID, Origin: item.Origin, Repetition: repetition, Arm: arm}
 				replay := newReplay(item)
-				if err := runArm(context.Background(), item, replay, &options, &out); err != nil {
+				if err := runArm(context.Background(), item, replay, &options, *effort, &out); err != nil {
 					out.Error = err.Error()
 					failures++
 				}

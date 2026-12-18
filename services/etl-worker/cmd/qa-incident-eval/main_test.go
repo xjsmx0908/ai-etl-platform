@@ -48,7 +48,7 @@ func TestReplayArmsUseSameDiagnosisRequest(testingT *testing.T) {
 	}{{"fixed", 1}, {"agent", 4}} {
 		state := newReplay(&incidentCase)
 		output := result{Arm: trial.arm}
-		if err := runArm(testingT.Context(), &incidentCase, state, &options, &output); err != nil {
+		if err := runArm(testingT.Context(), &incidentCase, state, &options, "", &output); err != nil {
 			testingT.Fatalf("%s replay failed: %v", trial.arm, err)
 		}
 		if output.ModelCalls != trial.calls || !scoreDiagnosis(&incidentCase, state.observed, output.Diagnosis).Pass {
