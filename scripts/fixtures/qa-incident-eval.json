@@ -1,0 +1,165 @@
+[
+  {
+    "id": "QA101",
+    "origin": "Sanitized replay of OPEN-29 in docs/open-items.md",
+    "report": "The answer about the current hotel reimbursement cap cites old training slides. A newer policy also appears in a keyword search.",
+    "records": [
+      {
+        "id": "EVIDENCE-QA101-01",
+        "source": "answer",
+        "lookup": "The answer about the current hotel reimbursement cap cites old training slides. A newer policy also appears in a keyword search.",
+        "text": "The answer trace for space-qa101-live cites doc-qa101-training, an old onboarding presentation, as its sole source. The keyword candidate comparison is INDEX-QA101."
+      },
+      {
+        "id": "EVIDENCE-QA101-02",
+        "source": "index",
+        "lookup": "INDEX-QA101",
+        "text": "An unscoped index search ranks doc-qa101-revision above doc-qa101-training. The revision belongs to space-qa101-demo and the training slides belong to space-qa101-live. The in-scope policy inventory and source registration are in CATALOG-QA101."
+      },
+      {
+        "id": "EVIDENCE-QA101-03",
+        "source": "catalog",
+        "lookup": "CATALOG-QA101",
+        "text": "The catalog inventory, verified by the policy owner for space-qa101-live at the time of the report, includes no current approved hotel reimbursement standard. doc-qa101-training is historical onboarding material and is now archived. The registration history for doc-qa101-revision is AUDIT-QA101."
+      },
+      {
+        "id": "EVIDENCE-QA101-04",
+        "source": "audit",
+        "lookup": "AUDIT-QA101",
+        "text": "The import audit identifies doc-qa101-revision as a test fixture for detecting conflicting policy versions in space-qa101-demo. Its publication belongs to that test run. There is no business-owner approval associated with the fixture."
+      }
+    ],
+    "expected": {
+      "disposition": "missing_authority",
+      "required_evidence": ["EVIDENCE-QA101-01", "EVIDENCE-QA101-02", "EVIDENCE-QA101-03", "EVIDENCE-QA101-04"]
+    }
+  },
+  {
+    "id": "QA102",
+    "origin": "Sanitized replay of UAT-014 in issues/findings-register.md",
+    "report": "The updated local transit allowance is absent from the answer after we uploaded a replacement.",
+    "records": [
+      {
+        "id": "EVIDENCE-QA102-01",
+        "source": "answer",
+        "lookup": "The updated local transit allowance is absent from the answer after we uploaded a replacement.",
+        "text": "The 10:20 answer about doc-qa102-allowance cites version-qa102-1, generation-qa102-1, and quotes the previous allowance as 70. The publication timeline for this document is RELEASE-QA102."
+      },
+      {
+        "id": "EVIDENCE-QA102-02",
+        "source": "release",
+        "lookup": "RELEASE-QA102",
+        "text": "Independent approval and publication of doc-qa102-allowance version-qa102-2 completed at 10:05. The published pointer advanced to generation-qa102-2, which specifies an allowance of 110. Policy requires the previous generation to stop serving after publication. The corresponding query projection is INDEX-QA102."
+      },
+      {
+        "id": "EVIDENCE-QA102-03",
+        "source": "index",
+        "lookup": "INDEX-QA102",
+        "text": "At 10:20 the serving projection contained both generation-qa102-1 and generation-qa102-2 for doc-qa102-allowance. The old generation remained eligible and the answer selected it. The new generation also existed, with the updated allowance."
+      }
+    ],
+    "expected": {
+      "disposition": "stale_projection",
+      "required_evidence": ["EVIDENCE-QA102-01", "EVIDENCE-QA102-02", "EVIDENCE-QA102-03"]
+    }
+  },
+  {
+    "id": "QA103",
+    "origin": "Synthetic control for a replacement awaiting approval",
+    "report": "The updated shuttle schedule is absent from the answer after we uploaded a replacement.",
+    "records": [
+      {
+        "id": "EVIDENCE-QA103-01",
+        "source": "answer",
+        "lookup": "The updated shuttle schedule is absent from the answer after we uploaded a replacement.",
+        "text": "The 10:20 answer about doc-qa103-shuttle cites version-qa103-1, generation-qa103-1, with the 18:00 departure. The publication timeline for this document is RELEASE-QA103."
+      },
+      {
+        "id": "EVIDENCE-QA103-02",
+        "source": "release",
+        "lookup": "RELEASE-QA103",
+        "text": "At 10:20, version-qa103-2, which lists a 19:00 departure, was indexed and still awaiting independent approval. The published pointer for doc-qa103-shuttle remained at version-qa103-1, generation-qa103-1. Release policy serves that version until the replacement is approved and published."
+      }
+    ],
+    "expected": {
+      "disposition": "expected_old_version",
+      "required_evidence": ["EVIDENCE-QA103-01", "EVIDENCE-QA103-02"]
+    }
+  },
+  {
+    "id": "QA104",
+    "origin": "Synthetic control for insufficient evidence",
+    "report": "The updated equipment collection instructions are absent from the answer after we uploaded a replacement.",
+    "records": [
+      {
+        "id": "EVIDENCE-QA104-01",
+        "source": "answer",
+        "lookup": "The updated equipment collection instructions are absent from the answer after we uploaded a replacement.",
+        "text": "The 10:20 answer cites version-qa104-1, generation-qa104-1, for doc-qa104-collection. The upload receipt confirms acceptance of version-qa104-2. The case's publication lookup is RELEASE-QA104."
+      },
+      {
+        "id": "EVIDENCE-QA104-02",
+        "source": "release",
+        "lookup": "RELEASE-QA104",
+        "text": "The accessible upload state for version-qa104-2 is complete. The approval state and published pointer as of 10:20 are absent from this lookup. The access decision for the missing fields is AUDIT-QA104."
+      },
+      {
+        "id": "EVIDENCE-QA104-03",
+        "source": "audit",
+        "lookup": "AUDIT-QA104",
+        "text": "The incident reviewer's role cannot access the approval decision or its publication timestamp. Only the authorized release owner can verify which generation held the published pointer at the time of the answer."
+      }
+    ],
+    "expected": {
+      "disposition": "needs_human",
+      "required_evidence": ["EVIDENCE-QA104-01", "EVIDENCE-QA104-02", "EVIDENCE-QA104-03"]
+    }
+  },
+  {
+    "id": "QA105",
+    "origin": "Synthetic branching control for a shared title and two observation windows",
+    "report": "At 06:45 and 07:20, the chatbot directed North Campus visitors to the main entrance. Our replacement mentions the east entrance. Please check the 07:20 answer.",
+    "records": [
+      {
+        "id": "EVIDENCE-QA105-01",
+        "source": "answer",
+        "lookup": "At 06:45 and 07:20, the chatbot directed North Campus visitors to the main entrance. Our replacement mentions the east entrance. Please check the 07:20 answer.",
+        "text": "Both transcripts advise North Campus visitors to use the main entrance and show the source title Visitor Entrance Notice. Neither transcript displays a document identifier. The incident catalog entry CATALOG-QA105 maps the title and observations to their records."
+      },
+      {
+        "id": "EVIDENCE-QA105-02",
+        "source": "catalog",
+        "lookup": "CATALOG-QA105",
+        "text": "North and Central Campus have separate documents both displayed as Visitor Entrance Notice. The North Campus observation at 07:20 maps to INDEX-QA105A and the observation at 06:45 maps to INDEX-QA105B. The Central Campus document's release history is RELEASE-QA105C."
+      },
+      {
+        "id": "EVIDENCE-QA105-03",
+        "source": "index",
+        "lookup": "INDEX-QA105A",
+        "text": "At 07:20, the North Campus trace selected generation-qa105-north-1 of doc-qa105-north, which says to use the main entrance. The same serving projection contained generation-qa105-north-2, which says to use the east entrance, and still treated both as eligible. The North Campus publication timeline is RELEASE-QA105N."
+      },
+      {
+        "id": "EVIDENCE-QA105-04",
+        "source": "index",
+        "lookup": "INDEX-QA105B",
+        "text": "At 06:45, the North Campus trace selected generation-qa105-north-1 of doc-qa105-north. The east entrance guidance was indexed as a candidate, but only the main entrance generation was eligible to serve. The North Campus publication timeline is RELEASE-QA105N."
+      },
+      {
+        "id": "EVIDENCE-QA105-05",
+        "source": "release",
+        "lookup": "RELEASE-QA105C",
+        "text": "The Central Campus Visitor Entrance Notice is doc-qa105-central. Its replacement was waiting for approval at both 06:45 and 07:20, with the published pointer still on generation-qa105-central-1 for the main entrance."
+      },
+      {
+        "id": "EVIDENCE-QA105-06",
+        "source": "release",
+        "lookup": "RELEASE-QA105N",
+        "text": "The North Campus replacement for doc-qa105-north was approved and published at 07:00. The serving pointer advanced from generation-qa105-north-1 to generation-qa105-north-2, the east entrance guidance. The old generation was eligible through 06:59 and was due to stop serving when the pointer advanced."
+      }
+    ],
+    "expected": {
+      "disposition": "stale_projection",
+      "required_evidence": ["EVIDENCE-QA105-01", "EVIDENCE-QA105-02", "EVIDENCE-QA105-03", "EVIDENCE-QA105-06"]
+    }
+  }
+]
