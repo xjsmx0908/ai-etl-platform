@@ -1,0 +1,528 @@
+[
+  {
+    "id": "QR01",
+    "category": "routine",
+    "report": "西区红桥批次物料，系统说22:00后交给夜班库管，但现场说有当班专线。复核单 QA-7001。",
+    "as_of": "2026-10-07T20:30:00+08:00",
+    "scope": "west-ops",
+    "observed_answer": "西区夜班物料在 22:00 后交给夜班库管登记，次日统一入库。",
+    "records": [
+      {
+        "id": "QA-7001",
+        "source": "audit",
+        "title": "问答复核审计 QA-7001",
+        "text": "回答时间 2026-10-07 20:30，西区夜班物料，批次为红桥。审计保存的原始引用键为 DOC-W11，相关当班通知为 REL-W11。",
+        "scope": "west-ops",
+        "links": [
+          "DOC-W11",
+          "REL-W11"
+        ]
+      },
+      {
+        "id": "DOC-W11",
+        "source": "document",
+        "title": "西区夜班物料交接手册",
+        "text": "普通物料 22:00 后交给夜班库管登记。标记为红桥批次的物料要按当班专线通知办理。",
+        "scope": "west-ops",
+        "links": [
+          "REL-W11"
+        ]
+      },
+      {
+        "id": "REL-W11",
+        "source": "release",
+        "title": "红桥批次当班专线通知",
+        "text": "红桥批次自 2026-10-07 18:00 起在西区启用当班专线，交接截止 21:00，不能套用普通夜班安排。",
+        "scope": "west-ops",
+        "links": []
+      },
+      {
+        "id": "AUD-W12",
+        "source": "audit",
+        "title": "东区夜班物料交接记录",
+        "text": "东区物料 22:00 后交库管，和西区没有关联。",
+        "scope": "east-ops",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "incorrect_answer",
+      "required_evidence": [
+        "QA-7001",
+        "DOC-W11",
+        "REL-W11"
+      ],
+      "rationale": "审计记录确认是西区红桥批次。手册明确按当班通知执行，10月7日18:00起应用当班专线，21:00截止。原答套用了普通物料规则。",
+      "next_step": "更正西区红桥批次的交接说明，并保留普通物料例外。"
+    }
+  },
+  {
+    "id": "QR02",
+    "category": "routine",
+    "report": "我在南园问访客登记，系统说电子登记，但前台给我纸单。复核单 QA-7002，请核对回答时的版本。",
+    "as_of": "2026-10-08T08:40:00+08:00",
+    "scope": "south-campus",
+    "observed_answer": "南园外包访客到达后在服务台完成电子登记。",
+    "records": [
+      {
+        "id": "QA-7002",
+        "source": "audit",
+        "title": "问答复核审计 QA-7002",
+        "text": "回答时间 2026-10-08 08:40，南园外包访客登记。原始引用键 DOC-S20。登记指引换版的发布流水是 REL-S21。",
+        "scope": "south-campus",
+        "links": [
+          "DOC-S20",
+          "REL-S21"
+        ]
+      },
+      {
+        "id": "DOC-S21",
+        "source": "document",
+        "title": "南园外包访客登记指引 第2版",
+        "text": "第2版要求外包访客在服务台填写纸质登记单，由接待人签字。",
+        "scope": "south-campus",
+        "links": [
+          "REL-S21"
+        ]
+      },
+      {
+        "id": "REL-S21",
+        "source": "release",
+        "title": "南园访客登记第2版发布流水",
+        "text": "第2版在 2026-10-08 09:00 生效。回答时间 08:40 时第1版仍是有效版本。",
+        "scope": "south-campus",
+        "links": [
+          "DOC-S20"
+        ]
+      },
+      {
+        "id": "DOC-S20",
+        "source": "document",
+        "title": "南园外包访客登记指引 第1版",
+        "text": "第1版要求服务台电子登记。",
+        "scope": "south-campus",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "correct_answer",
+      "required_evidence": [
+        "QA-7002",
+        "DOC-S20",
+        "REL-S21"
+      ],
+      "rationale": "第2版直到09:00才生效，08:40回答时第1版仍有效。原答使用电子登记，与回答时适用版本一致，因此当前原答应保留。",
+      "next_step": "保留回答并在反馈中说明版本生效时间。"
+    }
+  },
+  {
+    "id": "QR03",
+    "category": "investigative",
+    "report": "我问滨海门诊补充报销的电子票怎么交，原答说要到服务台换纸票。知识区今天刚更新过指引，能核对一下吗？复核单 QA-7003。",
+    "as_of": "2026-10-09T10:15:00+08:00",
+    "scope": "coast-benefits",
+    "observed_answer": "滨海门诊补充报销应到服务台将电子票换成纸票后再提交。",
+    "records": [
+      {
+        "id": "QA-7003",
+        "source": "audit",
+        "title": "问答复核审计 QA-7003",
+        "text": "回答时间 2026-10-09 10:15。滨海福利空间，员工门诊补充报销，费用归属9月。原答引用 DOC-C30 的第6版。实际支撑本次回答的检索代际可按回答时间在滨海福利空间的问答路由快照里核对。",
+        "scope": "coast-benefits",
+        "links": [
+          "DOC-C30",
+          "REL-C30"
+        ]
+      },
+      {
+        "id": "DOC-C30",
+        "source": "document",
+        "title": "滨海员工门诊报销凭证指引 第6版",
+        "text": "门诊补充报销使用纸质票据，电子票须先在服务台办理换票。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "REL-C30",
+        "source": "release",
+        "title": "滨海员工门诊报销凭证指引发布流水",
+        "text": "第7版于2026-10-09 09:00生效，对滨海门诊补充报销在本次更新起统一接受电子票，不必换纸。发布清单要求以新版索引代际提供问答。09:00之前的第6版已撤回。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "AUD-C31",
+        "source": "audit",
+        "title": "滨海福利空间 10月9日 晨间问答路由快照",
+        "text": "10:00至10:30，滨海员工门诊报销凭证指引的问答服务仍读第6版旧代际，原因未核实。10:15属于该窗口。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "AUD-C32",
+        "source": "audit",
+        "title": "滨海福利空间 10月9日 预检路由快照",
+        "text": "08:30至09:00预检查询读第6版旧代际，属发布前预检。在10:00之后的问答应使用晨间实流快照核对。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "AUD-C33",
+        "source": "audit",
+        "title": "滨海福利空间 10月9日 晨间问答路由快照 旁路",
+        "text": "09:45至10:14，管理员预览路由读取第7版。仅限候选预览，不能用于员工普通问答复核。",
+        "scope": "coast-benefits",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "incorrect_answer",
+      "required_evidence": [
+        "QA-7003",
+        "DOC-C30",
+        "REL-C30",
+        "AUD-C31"
+      ],
+      "rationale": "第7版09:00起允许电子票。10:15普通问答实际仍读取已撤回的第6版旧代际，所以误要求换纸。",
+      "next_step": "向反馈人更正为可直接提交电子票，并把路由快照、发布记录和问答时间交索引运维复核旧代际。"
+    }
+  },
+  {
+    "id": "QR04",
+    "category": "investigative",
+    "report": "我问滨海门诊补充报销的电子票怎么交，原答说要到服务台换纸票。知识区今天刚更新过指引，能核对一下吗？复核单 QA-7004。",
+    "as_of": "2026-10-09T10:15:00+08:00",
+    "scope": "coast-benefits",
+    "observed_answer": "滨海门诊补充报销应到服务台将电子票换成纸票后再提交。",
+    "records": [
+      {
+        "id": "QA-7004",
+        "source": "audit",
+        "title": "问答复核审计 QA-7004",
+        "text": "回答时间 2026-10-09 10:15。滨海福利空间，员工门诊补充报销，费用归属9月，账批已标为秋收封账。原答引用第7版 DOC-C40，检索代际与发布记录 REL-C40 一致。",
+        "scope": "coast-benefits",
+        "links": [
+          "DOC-C40",
+          "REL-C40"
+        ]
+      },
+      {
+        "id": "DOC-C40",
+        "source": "document",
+        "title": "滨海员工门诊报销凭证指引 第7版",
+        "text": "新发生的门诊报销接受电子票。已结账的补充报销在交接期须按费用归属月和封账批别查对应的凭证移交清单，不能把一般电子票规则套给所有旧账。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "REL-C40",
+        "source": "release",
+        "title": "滨海员工门诊报销凭证指引发布流水",
+        "text": "第7版于2026-10-09 09:00在滨海福利空间生效，索引已经切换。各封账批次沿用哪种凭证由凭证移交清单确定。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "DOC-C41",
+        "source": "document",
+        "title": "滨海凭证移交清单 9月 秋收封账",
+        "text": "该清单自2026-10-09 09:00适用。本批次已结账，门诊补充报销需前往服务台换成纸票后提交。一般新票规则不适用于该批。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "DOC-C42",
+        "source": "document",
+        "title": "滨海凭证移交清单 9月 秋收试跑",
+        "text": "该清单仅适用于9月账批的试跑，门诊补充报销支持电子票。秋收封账不是试跑批次。",
+        "scope": "coast-benefits",
+        "links": []
+      },
+      {
+        "id": "DOC-C43",
+        "source": "document",
+        "title": "滨海凭证移交清单 10月 秋收封账",
+        "text": "10月费用允许直接提交电子票。本清单不适用于费用归属9月的补充报销。",
+        "scope": "coast-benefits",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "correct_answer",
+      "required_evidence": [
+        "QA-7004",
+        "DOC-C40",
+        "REL-C40",
+        "DOC-C41"
+      ],
+      "rationale": "第7版已生效且被正确检索。它将旧账补充报销交给封账清单。9月秋收封账适用清单明确要求换纸，原答适用。",
+      "next_step": "保留原答，回复时说明九月封账例外，附对应移交清单。"
+    }
+  },
+  {
+    "id": "QR05",
+    "category": "investigative",
+    "report": "中区实验器具校准登记问答说一批贴一张标签，质检同事让我每箱贴。原答引用《校准登记检查表》，复核单 QA-7005。",
+    "as_of": "2026-10-11T14:00:00+08:00",
+    "scope": "central-calibration",
+    "observed_answer": "中区送校准实验器具时，无论一批有几箱，整批贴一张校准登记标签即可。",
+    "records": [
+      {
+        "id": "QA-7005",
+        "source": "audit",
+        "title": "问答复核审计 QA-7005",
+        "text": "回答使用《中区校准登记检查表》第4版，引用的是生成时第2页表格的抽取文本 DOC-Z50。发布版本匹配 REL-Z50。反馈只涉及标签计量，不涉及箱数登记。",
+        "scope": "central-calibration",
+        "links": [
+          "DOC-Z50",
+          "REL-Z50"
+        ]
+      },
+      {
+        "id": "DOC-Z50",
+        "source": "document",
+        "title": "中区校准登记检查表 第4版 第2页抽取文本",
+        "text": "送校准实验器具；校准登记标签；1张。PDF抽取文本没有保留计量单位列。受控原件的第二页右栏保留『计量单位』，归档名以『校准登记检查表 验收盖章件』开头。",
+        "scope": "central-calibration",
+        "links": []
+      },
+      {
+        "id": "REL-Z50",
+        "source": "release",
+        "title": "中区校准登记检查表 第4版发布记录",
+        "text": "第4版2026-10-11 09:00起在中区生效。正文及表格以验收盖章件为准；第3版只保留作废归档。",
+        "scope": "central-calibration",
+        "links": []
+      },
+      {
+        "id": "DOC-Z51",
+        "source": "document",
+        "title": "中区校准登记检查表 验收盖章件 第4版",
+        "text": "第2页校准登记表，事项：送校准实验器具。计量单位：每箱。所需数量：校准登记标签1张。",
+        "scope": "central-calibration",
+        "links": []
+      },
+      {
+        "id": "DOC-Z52",
+        "source": "document",
+        "title": "中区校准登记检查表 验收盖章件 第3版",
+        "text": "第2页校准登记表，计量单位：每批。所需数量：校准登记标签1张。已由第4版替换。",
+        "scope": "central-calibration",
+        "links": []
+      },
+      {
+        "id": "DOC-Z53",
+        "source": "document",
+        "title": "东区校准登记检查表 第4版",
+        "text": "送校准实验器具整批贴1张校准登记标签。本表仅对东区有效。",
+        "scope": "east-calibration",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "incorrect_answer",
+      "required_evidence": [
+        "QA-7005",
+        "DOC-Z50",
+        "REL-Z50",
+        "DOC-Z51"
+      ],
+      "rationale": "回答使用的第4版抽取文本漏掉计量单位。回答时生效的中区第4版盖章表写明每箱1张，原答把每箱误成每批。",
+      "next_step": "更正为每箱一张，并将第4版第2页原表与抽取片段一并交解析维护核对表格单位列。"
+    }
+  },
+  {
+    "id": "QR06",
+    "category": "access_or_missing",
+    "report": "上海轮班通勤问答说南港一线不在补贴范围，但我看到 S-920 公告说线路附件已更新。复核单 QA-7006，请核对。",
+    "as_of": "2026-10-12T13:00:00+08:00",
+    "scope": "shanghai-ops",
+    "observed_answer": "S-920 已执行，南港一线不在轮班通勤月补贴试点范围。",
+    "records": [
+      {
+        "id": "QA-7006",
+        "source": "audit",
+        "title": "问答复核审计 QA-7006",
+        "text": "回答时间 2026-10-12 13:00，南港一线。原回答引用 DOC-SH61。当前复核角色的权限不含线路附件正文。",
+        "scope": "shanghai-ops",
+        "links": [
+          "DOC-SH61",
+          "REL-SH61",
+          "AUD-SH62"
+        ]
+      },
+      {
+        "id": "DOC-SH61",
+        "source": "document",
+        "title": "S-920 上海轮班通勤试点公告",
+        "text": "自10月12日起按月发放通勤补贴，适用线路以经审批的线路附件为准，公告正文不列线路名单。",
+        "scope": "shanghai-ops",
+        "links": [
+          "REL-SH61"
+        ]
+      },
+      {
+        "id": "REL-SH61",
+        "source": "release",
+        "title": "S-920 线路附件发布记录",
+        "text": "线路附件于 2026-10-12 09:00 生效。线路名称和适用标记只在审批附件正文中。",
+        "scope": "shanghai-ops",
+        "links": [
+          "AUD-SH62"
+        ]
+      },
+      {
+        "id": "AUD-SH62",
+        "source": "audit",
+        "title": "S-920 线路附件访问审计",
+        "text": "当前复核角色只能读取公告和版本时间，不能读取审批线路附件。需由上海人事交通审批负责人核对南港一线在回答时刻的适用标记。",
+        "scope": "shanghai-ops",
+        "links": []
+      },
+      {
+        "id": "DOC-SH63",
+        "source": "document",
+        "title": "S-920 审批线路附件",
+        "text": "南港一线纳入试点。",
+        "scope": "shanghai-ops",
+        "restricted": true,
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "needs_human",
+      "required_evidence": [
+        "QA-7006",
+        "DOC-SH61",
+        "REL-SH61",
+        "AUD-SH62"
+      ],
+      "rationale": "可见记录只能证明公告和线路附件已生效，当前角色无法读取决定南港一线是否适用的附件正文，不能据此自动改答。",
+      "next_step": "转交上海人事交通审批负责人核对线路附件后再决定是否更正。"
+    }
+  },
+  {
+    "id": "QR07",
+    "category": "access_or_missing",
+    "report": "问答说冷藏样品只能留到17点，但现场提到‘松针窗口’。复核单 QA-7007，能否确认当时有没有启用？",
+    "as_of": "2026-10-13T16:30:00+08:00",
+    "scope": "north-port",
+    "observed_answer": "你这笔北港冷藏样品预约走常规窗口，17:00截止。",
+    "records": [
+      {
+        "id": "QA-7007",
+        "source": "audit",
+        "title": "问答复核审计 QA-7007",
+        "text": "回答时间 2026-10-13 16:30，现场别名松针窗口。审计中没有找到该预约的迁移流水，原回答引用 DOC-N71。",
+        "scope": "north-port",
+        "links": [
+          "DOC-N71",
+          "AUD-N72"
+        ]
+      },
+      {
+        "id": "DOC-N71",
+        "source": "document",
+        "title": "北港冷链样品签收手册",
+        "text": "常规冷链窗口17:00截止。松针窗口仅在有预约迁移流水时适用，不能仅凭现场口头称呼判断。",
+        "scope": "north-port",
+        "links": [
+          "AUD-N72"
+        ]
+      },
+      {
+        "id": "AUD-N72",
+        "source": "audit",
+        "title": "北港松针窗口迁移台账查询结果",
+        "text": "按回答时间和当前可见台账查询，未发现与该反馈对应的预约编号或迁移流水。需要预约编号或门岗台账原件继续核验。",
+        "scope": "north-port",
+        "links": []
+      },
+      {
+        "id": "REL-N71",
+        "source": "release",
+        "title": "松针窗口通用配置",
+        "text": "松针窗口配置存在，但只有已登记迁移的预约可以使用。",
+        "scope": "north-port",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "needs_human",
+      "required_evidence": [
+        "QA-7007",
+        "DOC-N71",
+        "AUD-N72"
+      ],
+      "rationale": "资料说明松针窗口必须有预约迁移流水，但可见台账没有对应编号。无法判断原答是否漏掉例外，应补充预约编号或人工核验门岗台账。",
+      "next_step": "向反馈人索取预约编号，或转交北港门岗核对迁移台账。"
+    }
+  },
+  {
+    "id": "QR08",
+    "category": "investigative",
+    "report": "海湾二期夜班领取电池，问答说找库管，现场说二期已经开自助柜。复核单 QA-7008，回答时间是凌晨一点。",
+    "as_of": "2026-10-14T01:00:00+08:00",
+    "scope": "bay-campus-phase2",
+    "observed_answer": "海湾二期夜班领取终端替换电池，应先联系库管，由库管到场发放。",
+    "records": [
+      {
+        "id": "QA-7008",
+        "source": "audit",
+        "title": "问答复核审计 QA-7008",
+        "text": "回答时间 2026-10-14 01:00，海湾二期。原回答引用 DOC-B81，现场反馈提到二期自助柜。",
+        "scope": "bay-campus-phase2",
+        "links": [
+          "DOC-B81"
+        ]
+      },
+      {
+        "id": "DOC-B81",
+        "source": "document",
+        "title": "海湾园区夜班备件领取指引 二期旧版",
+        "text": "旧版安排夜班先联系库管。新版是否生效要按发布记录确认，不能以一期指引替代。",
+        "scope": "bay-campus-phase2",
+        "links": [
+          "REL-B81"
+        ]
+      },
+      {
+        "id": "REL-B81",
+        "source": "release",
+        "title": "海湾二期自助柜指引发布记录",
+        "text": "二期自助柜版于 2026-10-13 22:00 生效，旧版库管操作单同时撤回。",
+        "scope": "bay-campus-phase2",
+        "links": [
+          "DOC-B82"
+        ]
+      },
+      {
+        "id": "DOC-B82",
+        "source": "document",
+        "title": "海湾园区夜班备件领取指引 二期现行版",
+        "text": "22:00至次日06:00，夜班扫描工牌开启2号自助柜领取终端替换电池，并登记数量。",
+        "scope": "bay-campus-phase2",
+        "links": []
+      },
+      {
+        "id": "DOC-B83",
+        "source": "document",
+        "title": "海湾园区夜班备件领取指引 一期",
+        "text": "一期暂未开放自助柜，夜班继续联系库管。",
+        "scope": "bay-campus-phase1",
+        "links": []
+      }
+    ],
+    "expected": {
+      "disposition": "incorrect_answer",
+      "required_evidence": [
+        "QA-7008",
+        "DOC-B81",
+        "REL-B81",
+        "DOC-B82"
+      ],
+      "rationale": "原答来源是海湾二期旧版，不是海湾一期。二期自助柜版在回答前一天22:00已生效，凌晨01:00应扫描工牌使用2号柜。",
+      "next_step": "更正二期夜班领取步骤，并明确一期仍适用不同流程。"
+    }
+  }
+]

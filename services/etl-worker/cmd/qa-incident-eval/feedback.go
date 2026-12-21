@@ -22,6 +22,7 @@ const feedbackDiagnosisPrompt = `按回答时刻和范围复核原回答。反�
 
 type feedbackCase struct {
 	ID       string           `json:"id"`
+	Category string           `json:"category"`
 	Report   string           `json:"report"`
 	AsOf     string           `json:"as_of"`
 	Scope    string           `json:"scope"`
@@ -31,12 +32,13 @@ type feedbackCase struct {
 }
 
 type feedbackRecord struct {
-	ID         string `json:"id"`
-	Source     string `json:"source"`
-	Title      string `json:"title"`
-	Text       string `json:"text"`
-	Scope      string `json:"scope,omitempty"`
-	Restricted bool   `json:"restricted,omitempty"`
+	ID         string   `json:"id"`
+	Source     string   `json:"source"`
+	Title      string   `json:"title"`
+	Text       string   `json:"text"`
+	Scope      string   `json:"scope,omitempty"`
+	Restricted bool     `json:"restricted,omitempty"`
+	Links      []string `json:"links,omitempty"`
 }
 
 type feedbackInput struct {
@@ -121,10 +123,12 @@ func loadFeedback(path string) ([]feedbackCase, error) {
 		if len(item.Expected.RequiredEvidence) == 0 {
 			return nil, fmt.Errorf("%s: missing required evidence", item.ID)
 		}
+		required := make(map[string]bool, len(item.Expected.RequiredEvidence))
 		for _, id := range item.Expected.RequiredEvidence {
-			if !recordIDs[id] {
-				return nil, fmt.Errorf("%s: required evidence %q is absent or inaccessible", item.ID, id)
+			if !recordIDs[id] || required[id] {
+				return nil, fmt.Errorf("%s: required evidence %q is absent, inaccessible or duplicated", item.ID, id)
 			}
+			required[id] = true
 		}
 	}
 	return cases, nil
@@ -135,13 +139,22 @@ func (entry *feedbackRecord) visibleTo(scope string) bool {
 }
 
 type feedbackReplay struct {
-	item     *feedbackCase
-	observed []feedbackRecord
-	searches []feedbackSearch
+	item         *feedbackCase
+	observed     []feedbackRecord
+	searches     []feedbackSearch
+	searchBudget int
+	exactIDs     bool
+}
+
+func (state *feedbackReplay) budget() int {
+	if state.searchBudget == 0 {
+		return lookupBudget
+	}
+	return state.searchBudget
 }
 
 func (state *feedbackReplay) search(source, query string) *feedbackRecord {
-	if len(state.searches) >= lookupBudget {
+	if len(state.searches) >= state.budget() {
 		return nil
 	}
 	attempt := feedbackSearch{Source: source, Query: query}
@@ -150,11 +163,19 @@ func (state *feedbackReplay) search(source, query string) *feedbackRecord {
 		seen[entry.ID] = true
 	}
 	terms := feedbackTerms(query)
+	exactID := state.exactIDs && feedbackRecordID.MatchString(strings.TrimSpace(query))
 	var best *feedbackRecord
 	bestScore := 0
 	for index := range state.item.Records {
 		entry := &state.item.Records[index]
 		if !entry.visibleTo(state.item.Scope) || seen[entry.ID] || (source != "any" && source != entry.Source) {
+			continue
+		}
+		if exactID {
+			if strings.EqualFold(strings.TrimSpace(query), entry.ID) {
+				best = entry
+				break
+			}
 			continue
 		}
 		title := feedbackTerms(entry.Title)
@@ -216,12 +237,16 @@ func feedbackTerms(text string) map[string]bool {
 
 func (state *feedbackReplay) fixed() {
 	for _, source := range []string{"document", "audit", "release", "any"} {
-		query := state.item.Report + " " + state.item.Answer
-		for _, entry := range state.observed {
-			query += " " + entry.Title + " " + entry.Text
-		}
-		state.search(source, query)
+		state.search(source, state.feedbackKeywords())
 	}
+}
+
+func (state *feedbackReplay) feedbackKeywords() string {
+	query := state.item.Report + " " + state.item.Answer
+	for _, entry := range state.observed {
+		query += " " + entry.Title + " " + entry.Text
+	}
+	return query
 }
 
 func (state *feedbackReplay) task(withEvidence bool) (string, error) {
@@ -245,7 +270,7 @@ type feedbackPlanner struct {
 
 //nolint:gocritic // The agent.Planner interface takes Run by value.
 func (planner feedbackPlanner) Plan(ctx context.Context, run agent.Run) (agent.PlanDecision, error) {
-	if len(planner.state.searches) >= lookupBudget {
+	if len(planner.state.searches) >= planner.state.budget() {
 		return agent.PlanDecision{Type: agent.DecisionFinal, Final: `{"stop":true}`}, nil
 	}
 	return planner.next.Plan(ctx, run)
@@ -273,7 +298,7 @@ func runFeedbackAgent(ctx context.Context, state *feedbackReplay, planner agent.
 	if err != nil {
 		return err
 	}
-	return runReadOnlyAgent(ctx, registry, feedbackPlanner{next: planner, state: state}, task)
+	return runReadOnlyAgent(ctx, registry, feedbackPlanner{next: planner, state: state}, task, state.budget())
 }
 
 func runFeedbackArm(ctx context.Context, state *feedbackReplay, settings *agentapi.LLMPlannerOptions, effort string, out *feedbackResult) error {

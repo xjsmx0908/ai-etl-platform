@@ -141,12 +141,12 @@ func runAgent(ctx context.Context, replay *replay, planner agent.Planner, report
 	}); err != nil {
 		return err
 	}
-	return runReadOnlyAgent(ctx, registry, boundedPlanner{planner: planner, replay: replay, report: report}, report)
+	return runReadOnlyAgent(ctx, registry, boundedPlanner{planner: planner, replay: replay, report: report}, report, lookupBudget)
 }
 
-func runReadOnlyAgent(ctx context.Context, registry *agent.Registry, planner agent.Planner, task string) error {
+func runReadOnlyAgent(ctx context.Context, registry *agent.Registry, planner agent.Planner, task string, budget int) error {
 	engine, err := agent.NewOrchestrator(agent.NewMemoryStore(), agent.NewMemoryLockManager(), registry, planner, agent.Options{
-		MaxSteps: lookupBudget + 1, LockTTL: 2 * time.Minute, RunTimeout: 10 * time.Minute,
+		MaxSteps: budget + 1, LockTTL: 2 * time.Minute, RunTimeout: 10 * time.Minute,
 	})
 	if err != nil {
 		return err
@@ -209,8 +209,10 @@ func main() {
 func run() error {
 	fixturePath := flag.String("fixture", "../../scripts/fixtures/qa-incident-eval.json", "path to sanitized incident replay cases")
 	feedbackPath := flag.String("feedback-fixture", "", "run the feedback pilot on this fixture instead")
+	reviewPath := flag.String("feedback-review-fixture", "", "compare evidence gathering without model diagnosis")
+	matchReviewTitles := flag.Bool("feedback-review-match-titles", false, "follow document titles mentioned in evidence in the fixed review arm")
 	endpoint := flag.String("endpoint", "http://127.0.0.1:11434/v1", "chat completions endpoint")
-	model := flag.String("model", "qwen2.5:1.5b", "model for both arms")
+	model := flag.String("model", "qwen2.5:1.5b", "model for planning and any diagnosis")
 	effort := flag.String("reasoning-effort", "", "optional reasoning effort for compatible providers")
 	caseID := flag.String("case", "", "run only the specified incident")
 	repetitions := flag.Int("repetitions", 1, "number of paired trials per incident")
@@ -218,11 +220,17 @@ func run() error {
 	if *repetitions < 1 || *endpoint == "" || *model == "" {
 		return errors.New("provide a positive repetition count, endpoint and model")
 	}
+	if *feedbackPath != "" && *reviewPath != "" {
+		return errors.New("choose only one feedback evaluation mode")
+	}
 	options := agentapi.LLMPlannerOptions{
 		Endpoint: *endpoint, APIKey: os.Getenv("QA_INCIDENT_EVAL_API_KEY"), Model: *model,
 		MaxTokens: 512, Tools: []agent.ToolDefinition{lookupTool},
 	}
 	encoder := json.NewEncoder(os.Stdout)
+	if *reviewPath != "" {
+		return runFeedbackReview(*reviewPath, *caseID, *repetitions, &options, *effort, *matchReviewTitles, encoder)
+	}
 	if *feedbackPath != "" {
 		return runFeedbackPilot(*feedbackPath, *caseID, *repetitions, &options, *effort, encoder)
 	}
