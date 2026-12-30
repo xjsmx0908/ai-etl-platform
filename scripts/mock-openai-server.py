@@ -229,14 +229,14 @@ class Handler(BaseHTTPRequestHandler):
                 if anchor in content.lower():
                     snippet = " ".join(content.split())
                     snippet = snippet[:160]
-                    return f"命中锚点: {anchor}\n来源: {doc_id}\n依据: {snippet}"
+                    return f"命中锚点: {anchor}\n依据: {snippet}\n来源: {doc_id}"
 
         doc_id, content = sources[0]
         snippet = " ".join(content.split())
         snippet = snippet[:160]
         if anchor:
-            return f"未在参考文档中直接定位锚点 {anchor}。\n来源: {doc_id}\n依据: {snippet}"
-        return f"基于参考文档回答。\n来源: {doc_id}\n依据: {snippet}"
+            return f"未在参考文档中直接定位锚点 {anchor}。\n依据: {snippet}\n来源: {doc_id}"
+        return f"基于参考文档回答。\n依据: {snippet}\n来源: {doc_id}"
 
     def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
         # Keep CI logs clean.

@@ -1,0 +1,53 @@
+# 疑难知识修复 Agent
+
+租户管理员可以在受管知识空间为某个疑难问题建立修复单。独立的 Python 服务使用 FastAPI 接收诊断请求，使用 LangGraph 决定如何检索资料、核对文档发布状态和复跑问答。Go Query API 执行受限工具调用，并在 PostgreSQL 中保存修复单、证据和复验结果。
+
+## 处理修复单
+
+1. 在 **疑难知识修复** 选择受管空间，填写原问题。预期答复可稍后补充。
+2. 点击 **启动 Agent 排查**，展开工具证据，核对结果所引用的资料、发布记录和问答片段。诊断探针以发起管理员的权限运行。
+3. 从资料责任人取得或纠正权威来源，再通过 **知识发布中心** 的现有审批流程发布。已有审批请求的资料可以直接在发布中心跟进。修复单中的操作权限限于诊断、复验与结案。
+4. 在 **发布后复验** 选中目标发布记录，填写预期答复和一名可查询该受管空间的活跃普通成员的用户名。服务只使用该成员当前的权限复跑原问题。该用户须属于同一租户，账号角色为 `user` 或 `readonly`。工作台以已有空间授权为前提。
+5. 出现 **待确认答复** 后，对照实际回答、预期答复与引用，确认无误再关闭。复验会校验实际回答引用过目标文档的当前发布版本和索引代际，并把语义正确性留给管理员确认。
+
+每次诊断最多调用五次工具，其中问答探针最多一次。待发布和引用版本异常有可核对的状态或版本证据。检索限于当前空间和权限范围内的已发布正文，以及按文件名或文档 ID 连续片段匹配的登记记录。Agent 会优先用问题中的型号或目录编号搜索登记记录。待发布资料只在正文中包含型号时，登记搜索可能漏掉它。缺资料、内容缺口和未发现异常仍需要人工核对，预期答复只提供核查线索。排查失败时可重试。普通成员复验失败时，从页面记录核对引用、成员权限和目标发布状态后重试。
+
+## 部署与回滚
+
+在运行现有栈的 Compose 项目目录使用同一项目名、基础 Compose 文件和 `.env`。确认 Query API 为单副本（`API_REPLICAS=1`）。一次诊断的短时工具令牌保存在签发它的 Query API 实例内存。构建前核对磁盘余量，可在其他构建环境产出镜像并部署已验收的标签。
+
+1. 生成两端共享的令牌文件。新部署使用 `openssl rand -hex 32` 生成随机令牌。文件置于忽略提交的目录，将其绝对路径填入 `.env` 中的 `KNOWLEDGE_REPAIR_TOKEN_FILE_PATH`。默认镜像中 Query API 和 Agent 均以 UID 999 运行。在 Linux 上可将文件设为 `999:999` 所有、`0400` 权限。更换令牌后同时重建两端容器，使其读取同一个文件。
+2. 核对 `KNOWLEDGE_REPAIR_MODEL_BASE_URL` 与 `KNOWLEDGE_REPAIR_MODEL`。模型需支持 OpenAI 兼容的 Chat Completions JSON 对象响应。模型端收到原问题、预期答复和已取回的证据片段，须使用获准处理这些数据的端点。覆盖文件默认沿用系统的 `llm_api_key` secret，也可另加本地覆盖文件为 Agent 挂载独立密钥。Agent 诊断默认限时 43 秒，Query API 整体操作上限为 50 秒。对已验证支持 `thinking.type=disabled` 的模型端点，可设置 `KNOWLEDGE_REPAIR_MODEL_DISABLE_THINKING=true` 以缩短模型响应时间。
+3. 保存当前 `query-api` 和 `web` 容器的镜像 ID、回滚标签以及回滚所需的 Compose 配置。通过覆盖文件构建、配置检查、定向更新。已有镜像交付时，在最后一份覆盖文件指定验收过的 `image:` 标签后执行 `up`。
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml config --quiet
+docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml build query-api web knowledge-repair-agent
+docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml up -d \
+  --no-deps --no-build --pull never --wait --wait-timeout 90 query-api web knowledge-repair-agent
+docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml ps query-api web knowledge-repair-agent
+```
+
+启动时 Query API 执行 `0033_knowledge_repairs.up.sql`。Agent 只在 Compose 网络提供 HTTP 服务，默认资源上限为 256 MiB 和 1 CPU。切换后检查 Query API `/healthz`、Agent 容器健康状态、Web 登录与管理员入口。用批准的测试问题触发排查并确认有工具证据。容器健康只证明进程可以接收请求，模型可用性由这次排查验证。
+
+需要回滚时，以修复覆盖文件停止 `knowledge-repair-agent`。使用原基础配置及固定原镜像标签的回滚覆盖文件，对 `query-api web` 执行 `up -d --no-deps --no-build --pull never`。保留 PostgreSQL 的 `knowledge_repairs` 表和已经生成的记录，以便以后重新启用。回滚后复查登录与普通问答。
+
+## 验收
+
+Python 服务可独立运行测试。
+
+```bash
+cd services/knowledge-repair-agent
+uv run --with-requirements requirements-test.txt python -m pytest -q
+```
+
+端到端脚本要求隔离 Compose 项目名以前缀 `ai-etl-knowledge-repair-test` 开头，`COMPOSE_FILE` 指向隔离栈的文件，测试数据库为该项目自己的 PostgreSQL。隔离栈需要有正常的入库、检索、发布预审和问答能力，启动管理员的用户名和密码由 `BOOTSTRAP_ADMIN_USERNAME` 与 `BOOTSTRAP_ADMIN_PASSWORD` 提供。可参照仓库发布中心验收的 Compose 配置，用 `release-model` 提供确定性的嵌入和低风险发布预审，另为修复服务指定支持结构化诊断的模型；其密钥可用额外覆盖文件单独挂载。脚本在隔离库创建普通成员与空间授权测试数据，并通过 HTTP 验证待审批诊断、证据持久化、权限隔离、批准后复验精确引用和幂等结案。[发布中心验收启动配置](../scripts/release-center-functional-acceptance.sh)
+
+准备好隔离栈后，从仓库根目录执行，并将 `--api-url` 设为隔离 Query API 的地址。
+
+```bash
+python3 scripts/knowledge-repair-acceptance.py --api-url http://127.0.0.1:8087 \
+  --report artifacts/knowledge-repair-acceptance/report.json
+```
+
+打开隔离 Web 工作台检查管理员入口、诊断证据、成员复验、关单及失败重试。隔离流程验收覆盖测试资料的闭环，真实业务中的准确率和耗时收益需要以实际修复单单独衡量。[验收脚本](../scripts/knowledge-repair-acceptance.py)

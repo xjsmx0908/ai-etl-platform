@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-30",
+  "environment": "isolated staging",
+  "browser": "headless Chromium",
+  "web_image": "sha256:09a15e42872159f3fdbcd76dd94a83986bb21b1e7ab5794e91c5e7ff9331f720",
+  "page_matrix": {
+    "passed": 37,
+    "failed": 0,
+    "routes": [
+      "/login",
+      "/qa",
+      "/data",
+      "/documents",
+      "/documents/[id]",
+      "/release-center",
+      "/agent",
+      "/observe",
+      "/quality",
+      "/users",
+      "/audit",
+      "/knowledge-repairs"
+    ],
+    "roles": ["admin", "user", "readonly"],
+    "assertions": "Login, expected page headings, refusal on restricted direct links and no uncaught page errors. Document detail exercised as admin."
+  },
+  "repair_workflow": [
+    {"check": "Administrator opens repair from document management and creates a case", "http": 201},
+    {"check": "Close before verification is rejected", "http": 409},
+    {"check": "Live diagnosis shows evidence links", "evidence": 2, "referenced": 2},
+    {"check": "Verification before approval is rejected", "http": 409},
+    {"check": "A second administrator approves and publishes the fixture", "http": 200},
+    {"check": "Reload preserves each selected case in two different spaces", "finding": "UAT-029", "result": "passed"},
+    {"check": "Member verification cites the exact document, version and index generation and matches the fixture answer", "http": 200},
+    {"check": "Repeat verification submits and records a new verification timestamp", "http": 200},
+    {"check": "Administrator confirms and closes the case", "http": 200},
+    {"check": "User and readonly direct links and list and detail endpoints are denied", "http": 403}
+  ],
+  "model_setup": "Live diagnosis model and deterministic query fixture model.",
+  "production_read_only": {
+    "repair_page_initial_status": 200,
+    "repair_page_final_path": "/login",
+    "login_status": 200,
+    "login_form_rendered": true,
+    "javascript_responses": 17,
+    "javascript_failures": 0,
+    "uncaught_page_errors": 0,
+    "unauthenticated_repair_api": 401
+  }
+}

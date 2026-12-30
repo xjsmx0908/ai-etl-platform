@@ -9,6 +9,7 @@ import type {
   DocumentsResponse,
   Health,
   LoginResponse,
+  KnowledgeRepair,
   KnowledgeSpace,
   ReleaseRequestsResponse,
   ReleaseRequestDetail,
@@ -335,6 +336,25 @@ export async function decideReleaseRequest(id: string, decision: "approved" | "r
   return request<ReleaseRequestDetail>(`/release-center/requests/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, reason }) });
 }
 
+export function listKnowledgeRepairs(): Promise<KnowledgeRepair[]> {
+  return request("/knowledge-repairs");
+}
+
+export function getKnowledgeRepair(id: string): Promise<KnowledgeRepair> {
+  return request(`/knowledge-repairs/${encodeURIComponent(id)}`);
+}
+
+export function createKnowledgeRepair(params: { space_id: string; question: string; expected_answer?: string }): Promise<KnowledgeRepair> {
+  return request("/knowledge-repairs", { method: "POST", body: JSON.stringify(params) });
+}
+
+export function updateKnowledgeRepair(id: string, action: "diagnose" | "verify" | "close", params?: { release_request_id: string; username: string; expected_answer?: string }): Promise<KnowledgeRepair> {
+  return request(`/knowledge-repairs/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify(params ?? {}),
+  });
+}
+
 export async function getAgentRun(id: string): Promise<AgentRun> {
   return request<AgentRun>(`/agent/runs/${encodeURIComponent(id)}`);
 }
@@ -433,6 +453,10 @@ export const apiClient = {
 	getReleaseRequest,
 	getReleaseReview,
 	decideReleaseRequest,
+  listKnowledgeRepairs,
+  getKnowledgeRepair,
+  createKnowledgeRepair,
+  updateKnowledgeRepair,
   getAgentRun,
   listAgentApprovals,
   approveAgentRun,

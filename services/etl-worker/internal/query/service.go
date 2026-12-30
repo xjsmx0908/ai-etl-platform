@@ -310,15 +310,17 @@ type TokenUsage struct {
 
 // SourceContext represents a retrieved document chunk with its relevance score.
 type SourceContext struct {
-	ChunkID         string  `json:"chunk_id"`
-	DocID           string  `json:"doc_id"`
-	Content         string  `json:"content"`
-	Score           float64 `json:"score"`
-	TenantID        string  `json:"tenant_id,omitempty"`
-	FileName        string  `json:"file_name,omitempty"`
-	EffectiveDate   string  `json:"effective_date,omitempty"`
-	KnowledgeBase   string  `json:"knowledge_base_id,omitempty"`
-	ApplicableScope string  `json:"applicable_scope,omitempty"`
+	ChunkID           string  `json:"chunk_id"`
+	DocID             string  `json:"doc_id"`
+	Content           string  `json:"content"`
+	Score             float64 `json:"score"`
+	TenantID          string  `json:"tenant_id,omitempty"`
+	FileName          string  `json:"file_name,omitempty"`
+	EffectiveDate     string  `json:"effective_date,omitempty"`
+	KnowledgeBase     string  `json:"knowledge_base_id,omitempty"`
+	ApplicableScope   string  `json:"applicable_scope,omitempty"`
+	DocumentVersionID string  `json:"-"`
+	GenerationID      string  `json:"-"`
 }
 
 // AccessContext is the authenticated caller context used by HTTP handlers and internal tools.

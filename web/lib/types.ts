@@ -349,6 +349,55 @@ export type ReleaseOverviewItem = {
 };
 export type ReleaseOverviewResponse = { items: ReleaseOverviewItem[] };
 
+export type KnowledgeRepairStatus =
+  | "open"
+  | "diagnosing"
+  | "diagnosed"
+  | "diagnosis_failed"
+  | "verifying"
+  | "verified"
+  | "verification_failed"
+  | "closed";
+
+export type KnowledgeRepairTool = "search" | "document" | "probe";
+
+export type KnowledgeRepair = {
+  id: string;
+  space_id: string;
+  question: string;
+  expected_answer?: string;
+  status: KnowledgeRepairStatus;
+  diagnosis?: {
+    disposition: string;
+    summary: string;
+    recommendation: string;
+    evidence_ids: string[];
+    tool_calls: { name: KnowledgeRepairTool; evidence_id: string }[];
+  };
+  evidence?: { id: string; name: KnowledgeRepairTool; data: unknown }[];
+  verification?: {
+    release_request_id: string;
+    username: string;
+    document_id: string;
+    document_version_id: string;
+    generation_id: string;
+    answer: string;
+    refusal_reason?: string;
+    citations?: {
+      doc_id: string;
+      chunk_id: string;
+      file_name: string;
+      document_version_id: string;
+      generation_id: string;
+      content: string;
+    }[];
+    verified_at: string;
+  };
+  error?: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type HealthService = { status: string; latency_ms: number };
 export type Health = {
   overall: string;

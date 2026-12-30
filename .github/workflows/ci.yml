@@ -117,6 +117,29 @@ jobs:
       - name: Run pytest
         run: pytest -q
 
+  knowledge-repair:
+    name: Python Tests (knowledge-repair-agent)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/knowledge-repair-agent
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: services/knowledge-repair-agent/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-test.txt
+
+      - name: Run pytest
+        run: pytest -q
+
   reranker:
     name: Python Tests (reranker-service)
     runs-on: ubuntu-latest
@@ -481,6 +504,7 @@ jobs:
       - go
       - eval
       - python
+      - knowledge-repair
       - reranker
       - web
       - compose
@@ -493,6 +517,7 @@ jobs:
           echo "go=${{ needs.go.result }}"
           echo "eval=${{ needs.eval.result }}"
           echo "python=${{ needs.python.result }}"
+          echo "knowledge-repair=${{ needs.knowledge-repair.result }}"
           echo "reranker=${{ needs.reranker.result }}"
           echo "web=${{ needs.web.result }}"
           echo "compose=${{ needs.compose.result }}"
@@ -503,6 +528,7 @@ jobs:
           [ "${{ needs.go.result }}" = "success" ] || exit 1
           [ "${{ needs.eval.result }}" = "success" ] || exit 1
           [ "${{ needs.python.result }}" = "success" ] || exit 1
+          [ "${{ needs.knowledge-repair.result }}" = "success" ] || exit 1
           [ "${{ needs.reranker.result }}" = "success" ] || exit 1
           [ "${{ needs.web.result }}" = "success" ] || exit 1
           [ "${{ needs.compose.result }}" = "success" ] || exit 1

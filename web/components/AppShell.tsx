@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   UploadCloud,
   Users,
+  Wrench,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -31,6 +32,7 @@ const NAV_ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
 
 const ADMIN_ITEMS: { href: string; label: string; icon: LucideIcon }[] = [
   { href: "/release-center", label: "知识发布中心", icon: Bot },
+  { href: "/knowledge-repairs", label: "疑难知识修复", icon: Wrench },
   { href: "/users", label: "用户管理", icon: Users },
   { href: "/audit", label: "审计日志", icon: ShieldCheck },
 ];

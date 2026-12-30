@@ -169,10 +169,17 @@ export default function DocumentsPage() {
         title="文档管理"
         description="按文件名查找、筛选并管理知识库文档"
         actions={
-          <div className="rounded-lg bg-slate-100 px-3 py-2 text-right">
-            <div className="text-lg font-semibold leading-none text-slate-800">{total}</div>
-            <div className="mt-1 text-[11px] text-slate-500">当前可见文档</div>
-          </div>
+          <>
+            {isAdmin && (
+              <Link href="/knowledge-repairs" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                疑难知识修复
+              </Link>
+            )}
+            <div className="rounded-lg bg-slate-100 px-3 py-2 text-right">
+              <div className="text-lg font-semibold leading-none text-slate-800">{total}</div>
+              <div className="mt-1 text-[11px] text-slate-500">当前可见文档</div>
+            </div>
+          </>
         }
       />
 

@@ -506,6 +506,7 @@ func main() {
 	// every call.
 	esRetriever := retrieval.NewElasticRetriever(cfg.ESAddress, cfg.ESAPIKey, cfg.ESIndex, &http.Client{Timeout: 15 * time.Second})
 	apiV1.Handle("/v1/documents/search", http.HandlerFunc(handleDocumentSearch(cfg, docStore, esRetriever, qs, releaseVisibility)))
+	registerKnowledgeRepairRoutes(apiV1, mux, pgPool, qs, knowledgeCatalog, docStore, esRetriever, releaseVisibility, exactPublication, releaseCenterStore, userStore, auditStore)
 	var chunksHandler http.Handler
 	if chunkStorerForHandler := chunkStorerForReview; chunkStorerForHandler == nil {
 		slog.Warn("qdrant storer for chunk detail unavailable")
