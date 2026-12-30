@@ -57,6 +57,7 @@ export async function consumeQuerySSEStream<TSource = unknown, TMeta = { duratio
             answer: payload.answer,
             sources: payload.sources,
             citations: payload.citations,
+            feedback_id: payload.feedback_id,
             ttft: payload.ttft,
             refusal_reason: payload.refusal_reason,
           } as TMeta);

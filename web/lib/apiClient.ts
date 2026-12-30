@@ -1,6 +1,7 @@
 import type {
   AgentApproval,
   AgentRun,
+  AnswerFeedback,
   AnswerMeta,
   AuditListResponse,
   Document,
@@ -30,6 +31,12 @@ import { consumeQuerySSEStream } from "./querySSE";
 const BASE = "/api";
 
 type RequestOptions = RequestInit & { redirectOn401?: boolean };
+
+export class APIRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   const { redirectOn401 = true, ...fetchInit } = init;
@@ -88,7 +95,7 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
       clearUser();
       if (typeof window !== "undefined") window.location.replace("/login");
     }
-    throw new Error(message);
+    throw new APIRequestError(message, resp.status);
   }
   return data as T;
 }
@@ -355,6 +362,14 @@ export function updateKnowledgeRepair(id: string, action: "diagnose" | "verify" 
   });
 }
 
+export function submitAnswerFeedback(id: string, note: string): Promise<AnswerFeedback> {
+  return request(`/qa-feedback/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+export function getAnswerFeedback(id: string, signal?: AbortSignal): Promise<AnswerFeedback> {
+  return request(`/qa-feedback/${encodeURIComponent(id)}`, { signal });
+}
+
 export async function getAgentRun(id: string): Promise<AgentRun> {
   return request<AgentRun>(`/agent/runs/${encodeURIComponent(id)}`);
 }
@@ -401,7 +416,7 @@ export async function querySSE(
   question: string,
   handlers: QuerySSEHandlers,
   signal?: AbortSignal,
-  filters?: { knowledge_space_id?: string }
+  filters?: { knowledge_space_id?: string; track_feedback?: boolean }
 ): Promise<void> {
   const resp = await fetch(`${BASE}/query`, {
     method: "POST",
@@ -457,6 +472,8 @@ export const apiClient = {
   getKnowledgeRepair,
   createKnowledgeRepair,
   updateKnowledgeRepair,
+  submitAnswerFeedback,
+  getAnswerFeedback,
   getAgentRun,
   listAgentApprovals,
   approveAgentRun,

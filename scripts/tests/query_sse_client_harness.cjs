@@ -97,7 +97,7 @@ async function testReplaceAndDoneAnswerAreCanonical() {
     encodeEvents([
       { event: "delta", data: { text: "provisional" } },
       { event: "replace", data: { text: "未找到相关文档，无法回答该问题。", sources: [] } },
-      { event: "done", data: { duration: "1s", answer: "未找到相关文档，无法回答该问题。", sources: [], citations: [] } },
+      { event: "done", data: { duration: "1s", answer: "未找到相关文档，无法回答该问题。", sources: [], citations: [], feedback_id: "feedback-refusal" } },
     ])
   );
 
@@ -120,6 +120,9 @@ async function testReplaceAndDoneAnswerAreCanonical() {
   }
   if (received.done.length !== 1 || received.done[0].answer !== "未找到相关文档，无法回答该问题。") {
     throw new Error(`expected canonical done.answer, got ${JSON.stringify(received.done)}`);
+  }
+  if (received.done[0].feedback_id !== "feedback-refusal") {
+    throw new Error(`expected a feedback ID for a refusal, got ${JSON.stringify(received.done)}`);
   }
 }
 

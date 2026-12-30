@@ -34,6 +34,7 @@ const TOOLS: Record<KnowledgeRepairTool, string> = {
   search: "资料检索",
   document: "文档与发布版本",
   probe: "问答探针",
+  feedback: "用户提交的回答核查",
 };
 
 export const textAreaClass = "mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500";
@@ -49,6 +50,7 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
   const [confirm, setConfirm] = useState(false);
   const [repeatVerification, setRepeatVerification] = useState(false);
   const { status, diagnosis, verification } = item;
+  const fromFeedback = item.evidence?.some((evidence) => evidence.name === "feedback");
   const canDiagnose = ["open", "diagnosis_failed", "diagnosed", "verification_failed"].includes(status);
   const canVerify = ["diagnosed", "verification_failed", "verified"].includes(status);
 
@@ -72,7 +74,7 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs text-slate-500">{spaceName}</p>
+            <p className="text-xs text-slate-500">{spaceName}{fromFeedback && " · 用户反馈"}</p>
             <h2 className="mt-1 break-words text-lg font-semibold text-slate-900">{item.question}</h2>
           </div>
           <Badge tone={status === "closed" ? "success" : "info"}>{STATUS_LABELS[status]}</Badge>

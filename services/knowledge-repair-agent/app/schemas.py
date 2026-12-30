@@ -28,6 +28,40 @@ class DiagnosisRequest(StrictModel):
     expected_answer: CaseText | None = None
 
 
+FeedbackDisposition = Literal["confirms", "corrects", "needs_review"]
+EvidenceText = Annotated[str, StringConstraints(min_length=1, max_length=3000)]
+OriginalAnswer = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
+
+
+class FeedbackEvidence(StrictModel):
+    evidence_id: EvidenceID
+    text: EvidenceText
+
+
+class FeedbackDiagnosisRequest(StrictModel):
+    question: CaseText
+    report: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+    original_answer: OriginalAnswer
+    evidence: list[FeedbackEvidence] = Field(max_length=10)
+    remaining_searches: int = Field(default=0, ge=0, le=1)
+
+
+class FeedbackCitation(StrictModel):
+    evidence_id: EvidenceID
+    quote: EvidenceText
+
+
+class FeedbackDiagnosis(StrictModel):
+    disposition: FeedbackDisposition
+    summary: CaseText
+    citations: list[FeedbackCitation] = Field(max_length=5)
+    follow_up_query: Annotated[str, StringConstraints(max_length=300)] = ""
+
+
+class FeedbackDiagnosisResponse(FeedbackDiagnosis):
+    corrected_answer: str
+
+
 class Search(StrictModel):
     name: Literal["search"]
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]

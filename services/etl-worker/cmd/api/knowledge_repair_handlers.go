@@ -68,7 +68,7 @@ func registerKnowledgeRepairRoutes(apiV1, mux *http.ServeMux, pool *db.Pool, qs 
 	catalog *knowledgecatalog.Catalog, docs docstore.Store, searcher documentSearcher,
 	visibility documentContentVisibility, releases *publicationworkflow.PostgresPublication,
 	requests *releasecenter.PostgresStore, users userstore.Store, audits audit.Store,
-) {
+) *knowledgeRepairAPI {
 	baseURL := strings.TrimRight(strings.TrimSpace(config.EnvStr("KNOWLEDGE_REPAIR_URL", "")), "/")
 	token := config.EnvSecret("KNOWLEDGE_REPAIR_TOKEN", "")
 	agent, err := url.Parse(baseURL)
@@ -93,6 +93,7 @@ func registerKnowledgeRepairRoutes(apiV1, mux *http.ServeMux, pool *db.Pool, qs 
 	apiV1.Handle("/v1/knowledge-repairs/{id}", requireScopes(auth.ScopeAdmin)(http.HandlerFunc(service.handleCase)))
 	apiV1.Handle("/v1/knowledge-repairs/{id}/{action}", requireScopes(auth.ScopeAdmin)(http.HandlerFunc(service.handleCase)))
 	mux.HandleFunc("POST /internal/knowledge-repair/tool", service.handleTool)
+	return service
 }
 
 func repairAdmin(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {

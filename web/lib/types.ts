@@ -202,6 +202,7 @@ export type AnswerMeta = {
   answer?: string;
   sources?: Source[];
   citations?: Source[];
+  feedback_id?: string;
   ttft?: string;
   // Set only when `answer` is a refusal; names which reason produced it so the
   // UI can state the cause and the next step instead of one generic sentence.
@@ -209,6 +210,17 @@ export type AnswerMeta = {
   // exact_evidence_missing | evidence_filtered | insufficient_support |
   // sensitive_content | context_required.
   refusal_reason?: string;
+};
+
+export type AnswerFeedbackStatus = "queued" | "running" | "confirmed" | "corrected" | "needs_review" | "resolved" | "failed";
+
+export type AnswerFeedback = {
+  status: AnswerFeedbackStatus;
+  review_queued?: boolean;
+  correction?: {
+    answer: string;
+    citations: Source[];
+  };
 };
 
 export type TaskStatus = {
@@ -359,7 +371,7 @@ export type KnowledgeRepairStatus =
   | "verification_failed"
   | "closed";
 
-export type KnowledgeRepairTool = "search" | "document" | "probe";
+export type KnowledgeRepairTool = "search" | "document" | "probe" | "feedback";
 
 export type KnowledgeRepair = {
   id: string;

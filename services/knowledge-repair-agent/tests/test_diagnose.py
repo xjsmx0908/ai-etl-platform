@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import MAX_REQUEST_BYTES, create_app
+from app.main import MAX_FEEDBACK_REQUEST_BYTES, MAX_REQUEST_BYTES, create_app
 from app.settings import Settings
 
 
@@ -24,6 +24,15 @@ CASE = {
     "tool_token": "case-tool-token",
 }
 AUTH = {"X-Internal-Token": SETTINGS.internal_token}
+FEEDBACK_CASE = {
+    "question": "A 型号的告警怎么处理？",
+    "report": "原回答引用的似乎是 B 型号。",
+    "original_answer": "请按 B 型号处理。",
+    "evidence": [{
+        "evidence_id": "chunk-1",
+        "text": "A 型号发生告警时，应先记录故障代码。随后查阅维护章节。",
+    }],
+}
 
 
 def _tool(name, **arguments):
@@ -212,6 +221,174 @@ def test_request_auth_and_limits_do_not_call_upstream():
         assert "case-tool-token" not in response.text
         response = client.post(
             "/v1/diagnose", content=b" " * (MAX_REQUEST_BYTES + 1),
+            headers={**AUTH, "Content-Type": "application/json"},
+        )
+        assert response.status_code == 413
+
+
+@pytest.mark.parametrize("disposition", ["confirms", "corrects", "needs_review"])
+def test_feedback_diagnosis_uses_verified_quotes(disposition):
+    quote = "A 型号发生告警时，应先记录故障代码。"
+    citations = [{"evidence_id": "chunk-1", "quote": quote}] if disposition != "needs_review" else []
+    result = {
+        "disposition": disposition,
+        "summary": "核对型号和维护章节。",
+        "citations": citations,
+    }
+    requests = []
+
+    def upstream(request):
+        assert str(request.url) == SETTINGS.model_url
+        assert request.headers["Authorization"] == "Bearer provider-secret"
+        body = json.loads(request.content)
+        assert json.loads(body["messages"][-1]["content"]) == {**FEEDBACK_CASE, "remaining_searches": 0}
+        assert body["response_format"] == {"type": "json_object"}
+        requests.append(request)
+        return _completion(result)
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        **result,
+        "corrected_answer": quote if disposition == "corrects" else "",
+        "follow_up_query": "",
+    }
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("citations", "reason"),
+    [
+        ([{"evidence_id": "forged", "quote": "应先记录故障代码。"}], "invalid_evidence_reference"),
+        ([{"evidence_id": "chunk-1", "quote": "应先清除故障代码。"}], "invalid_evidence_reference"),
+        ([{"evidence_id": "chunk-1", "quote": " "}], "invalid_evidence_reference"),
+        ([{"evidence_id": "chunk-1", "quote": "应先记录故障代码。"}] * 2, "invalid_evidence_reference"),
+        ([], "insufficient_evidence"),
+    ],
+)
+def test_feedback_rejects_unsupported_conclusions(citations, reason):
+    def upstream(_request):
+        return _completion({"disposition": "corrects", "summary": "核对型号。", "citations": citations})
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
+    assert response.status_code == 502
+    assert response.json() == {"detail": reason}
+
+
+def test_feedback_without_evidence_goes_to_review_without_a_model_call():
+    def unexpected(_request):
+        pytest.fail("No upstream call should be made without evidence")
+
+    case = {**FEEDBACK_CASE, "report": "", "original_answer": "答" * 11000, "evidence": []}
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(unexpected))) as client:
+        response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["disposition"] == "needs_review"
+    assert result["summary"]
+    assert result["corrected_answer"] == ""
+    assert result["citations"] == []
+    assert result["follow_up_query"] == ""
+
+
+def test_feedback_can_request_a_follow_up_even_without_evidence():
+    case = {**FEEDBACK_CASE, "remaining_searches": 1, "evidence": []}
+    decision = {
+        "disposition": "needs_review",
+        "summary": "补查 A 型号告警条款。",
+        "citations": [],
+        "follow_up_query": " A 型号告警条款 ",
+    }
+
+    def upstream(request):
+        messages = json.loads(request.content)["messages"]
+        assert json.loads(messages[-1]["content"]) == case
+        return _completion(decision)
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
+    assert response.status_code == 200, response.text
+    assert response.json() == {**decision, "corrected_answer": "", "follow_up_query": "A 型号告警条款"}
+
+
+@pytest.mark.parametrize(
+    ("budget", "overrides", "reason"),
+    [
+        (0, {}, "invalid_follow_up_query"),
+        (1, {"disposition": "corrects"}, "invalid_follow_up_query"),
+        (1, {"citations": [{"evidence_id": "chunk-1", "quote": "应先记录故障代码。"}]}, "invalid_follow_up_query"),
+        (1, {"follow_up_query": " \t "}, "invalid_follow_up_query"),
+        (1, {"follow_up_query": "a  型号的告警怎么处理？"}, "invalid_follow_up_query"),
+        (1, {"follow_up_query": "甲" * 301}, "invalid_model_output"),
+    ],
+)
+def test_feedback_rejects_invalid_follow_up(budget, overrides, reason):
+    def upstream(_request):
+        return _completion({
+            "disposition": "needs_review",
+            "summary": "补查 A 型号告警条款。",
+            "citations": [],
+            "follow_up_query": "A 型号告警条款",
+            **overrides,
+        })
+
+    case = {**FEEDBACK_CASE, "remaining_searches": budget}
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
+    assert response.status_code == 502
+    assert response.json() == {"detail": reason}
+
+
+def test_feedback_final_review_can_use_ten_evidence_items():
+    evidence = [
+        {"evidence_id": f"chunk-{index}", "text": "本段对应其他型号。"} for index in range(9)
+    ]
+    quote = "A 型号发生告警时，应先记录故障代码。"
+    evidence.append({"evidence_id": "chunk-9", "text": quote})
+    case = {**FEEDBACK_CASE, "remaining_searches": 0, "evidence": evidence}
+    decision = {
+        "disposition": "corrects",
+        "summary": "核对 A 型号告警条款。",
+        "citations": [{"evidence_id": "chunk-9", "quote": quote}],
+    }
+
+    def upstream(request):
+        messages = json.loads(request.content)["messages"]
+        assert json.loads(messages[-1]["content"]) == case
+        return _completion(decision)
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
+    assert response.status_code == 200, response.text
+    assert response.json() == {**decision, "corrected_answer": quote, "follow_up_query": ""}
+
+
+def test_feedback_input_is_authenticated_and_bounded():
+    def unexpected(_request):
+        pytest.fail("Invalid requests must not reach the model")
+
+    endpoint = "/v1/diagnose-feedback"
+    evidence = FEEDBACK_CASE["evidence"]
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(unexpected))) as client:
+        assert client.post(endpoint, json=FEEDBACK_CASE).status_code == 401
+        invalid_cases = [
+            {**FEEDBACK_CASE, "report": "a" * 2001},
+            {**FEEDBACK_CASE, "original_answer": "a" * 12001},
+            {**FEEDBACK_CASE, "evidence": [*evidence, *evidence]},
+            {**FEEDBACK_CASE, "evidence": [{"evidence_id": str(index), "text": "a"} for index in range(11)]},
+            {**FEEDBACK_CASE, "evidence": [{"evidence_id": "long", "text": "a" * 3001}]},
+            {**FEEDBACK_CASE, "remaining_searches": -1},
+            {**FEEDBACK_CASE, "remaining_searches": 2},
+            {**FEEDBACK_CASE, "remaining_searches": True},
+            {**FEEDBACK_CASE, "remaining_searches": "1"},
+            {**FEEDBACK_CASE, "tool_token": "unexpected"},
+        ]
+        for case in invalid_cases:
+            assert client.post(endpoint, json=case, headers=AUTH).status_code == 422
+        response = client.post(
+            endpoint, content=b" " * (MAX_FEEDBACK_REQUEST_BYTES + 1),
             headers={**AUTH, "Content-Type": "application/json"},
         )
         assert response.status_code == 413

@@ -116,35 +116,12 @@ function RepairWorkspace() {
       <PageHeader
         icon={Wrench}
         title="疑难知识修复"
-        description="排查受管知识空间的疑难问答，修复后复验原问题。"
+        description="处理 Agent 转来的疑难问答，更新资料后复验原问题。"
         actions={<Button variant="secondary" size="sm" icon={RefreshCw} loading={loading} disabled={!!busy} onClick={() => void load(current?.id)}>刷新</Button>}
       />
       {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(280px,352px)_minmax(0,1fr)]">
         <div className="space-y-4">
-          <Card header="新建修复单">
-            {loading && spaces.length === 0 ? <Spinner /> : !error && spaces.length === 0 ? (
-              <p className="text-sm text-slate-600">请先在<Link href="/data" className="mx-1 font-medium text-blue-700 hover:underline">数据接入</Link>中创建受管知识空间。</p>
-            ) : (
-              <form onSubmit={(event) => void create(event)} className="space-y-3">
-                <label className="block text-sm font-medium text-slate-700">
-                  受管知识空间
-                  <Select className="mt-1 block w-full" value={selectedSpaceId} onChange={(event) => setSpaceId(event.target.value)} required>
-                    {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-                  </Select>
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  原问题
-                  <textarea required maxLength={2000} rows={3} className={textAreaClass} value={question} onChange={(event) => setQuestion(event.target.value)} />
-                </label>
-                <label className="block text-sm font-medium text-slate-700">
-                  预期答复（可选）
-                  <textarea maxLength={2000} rows={2} className={textAreaClass} value={expectedAnswer} onChange={(event) => setExpectedAnswer(event.target.value)} />
-                </label>
-                <Button type="submit" loading={busy === "create"} disabled={loading || !!busy || !selectedSpaceId || !question.trim()}>创建修复单</Button>
-              </form>
-            )}
-          </Card>
           <Card header="修复记录" padding="none">
             {loading ? <Spinner /> : items.length ? (
               <ul className="max-h-[30rem] divide-y divide-slate-100 overflow-y-auto">
@@ -167,6 +144,34 @@ function RepairWorkspace() {
                 ))}
               </ul>
             ) : !error && <p className="px-4 py-5 text-sm text-slate-500">暂无修复单。</p>}
+          </Card>
+          <Card padding="sm">
+            <details>
+              <summary className="cursor-pointer text-sm font-semibold text-slate-700">手动建单</summary>
+              <div className="mt-3">
+                {loading && spaces.length === 0 ? <Spinner /> : !error && spaces.length === 0 ? (
+                  <p className="text-sm text-slate-600">请先在<Link href="/data" className="mx-1 font-medium text-blue-700 hover:underline">数据接入</Link>中创建受管知识空间。</p>
+                ) : (
+                  <form onSubmit={(event) => void create(event)} className="space-y-3">
+                    <label className="block text-sm font-medium text-slate-700">
+                      受管知识空间
+                      <Select className="mt-1 block w-full" value={selectedSpaceId} onChange={(event) => setSpaceId(event.target.value)} required>
+                        {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
+                      </Select>
+                    </label>
+                    <label className="block text-sm font-medium text-slate-700">
+                      原问题
+                      <textarea required maxLength={2000} rows={3} className={textAreaClass} value={question} onChange={(event) => setQuestion(event.target.value)} />
+                    </label>
+                    <label className="block text-sm font-medium text-slate-700">
+                      预期答复（可选）
+                      <textarea maxLength={2000} rows={2} className={textAreaClass} value={expectedAnswer} onChange={(event) => setExpectedAnswer(event.target.value)} />
+                    </label>
+                    <Button type="submit" loading={busy === "create"} disabled={loading || !!busy || !selectedSpaceId || !question.trim()}>创建修复单</Button>
+                  </form>
+                )}
+              </div>
+            </details>
           </Card>
         </div>
         {current && (

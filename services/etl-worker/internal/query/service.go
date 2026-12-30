@@ -52,6 +52,7 @@ type Service struct {
 	catalog    *knowledgecatalog.Catalog
 
 	sensitiveAnswerHook func(context.Context, AccessContext, string)
+	feedbackSnapshot    func(context.Context, AccessContext, Request, Response, string) string
 
 	// Per-1k-token USD prices for cost estimation (LLM_PRICE_*). Zero means no
 	// cost is reported.
@@ -172,6 +173,7 @@ type Request struct {
 	Question         string `json:"question"`
 	TopK             int    `json:"top_k,omitempty"`
 	KnowledgeSpaceID string `json:"knowledge_space_id,omitempty"`
+	TrackFeedback    bool   `json:"track_feedback,omitempty"`
 	// DiagnosticRequiredDocIDs is accepted only when the controlled evaluation
 	// diagnostic flag is enabled; responses contain aggregate counts only.
 	DiagnosticRequiredDocIDs []string `json:"diagnostic_required_doc_ids,omitempty"`
@@ -196,8 +198,9 @@ type QueryProgress struct {
 
 // queryStream publishes progress and screened answer text to the SSE client.
 type queryStream struct {
-	progress func(QueryProgress)
-	delta    func(text string)
+	progress     func(QueryProgress)
+	delta        func(text string)
+	evidenceOnly bool
 }
 
 // Response represents the query result returned to the client.
@@ -208,6 +211,7 @@ type Response struct {
 	// (ask for access, publish the document, rephrase) without parsing prose.
 	// Empty means the answer is a real answer.
 	RefusalReason string `json:"refusal_reason,omitempty"`
+	FeedbackID    string `json:"feedback_id,omitempty"`
 	// Sources is the legacy name for all retrieved evidence. New clients should
 	// use RetrievedSources and Citations so evidence considered by the model is
 	// never presented as if the answer actually cited it.
@@ -641,6 +645,15 @@ func (s *Service) Ask(ctx context.Context, req Request, access AccessContext) (r
 	return s.ask(ctx, req, access, queryStream{})
 }
 
+func (s *Service) WithFeedbackSnapshot(save func(context.Context, AccessContext, Request, Response, string) string) *Service {
+	s.feedbackSnapshot = save
+	return s
+}
+
+func (s *Service) FeedbackEvidence(ctx context.Context, req Request, access AccessContext) (Response, error) {
+	return s.ask(ctx, req, access, queryStream{evidenceOnly: true})
+}
+
 func (s *Service) ask(ctx context.Context, req Request, access AccessContext, stream queryStream) (response Response, err error) {
 	ctx, askSpan := s.tracer.Start(ctx, "QueryService.Ask")
 	defer func() {
@@ -723,6 +736,13 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 			}
 			return Response{}, fmt.Errorf("%w: %v", ErrKnowledgeUnavailable, err)
 		}
+	}
+	if s.feedbackSnapshot != nil && req.TrackFeedback && !stream.evidenceOnly && resolvedSpace.ID != "" {
+		defer func() {
+			if err == nil && response.Answer != "" {
+				response.FeedbackID = s.feedbackSnapshot(ctx, access, req, response, resolvedSpace.ID)
+			}
+		}()
 	}
 	span := trace.SpanFromContext(ctx)
 
@@ -876,7 +896,7 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 	}
 
 	sources := sourceContextsFromCandidates(candidates, gov.documents)
-	if s.cfg.RetrievalDiagnosticsEnabled && req.RetrievalOnly {
+	if stream.evidenceOnly || (s.cfg.RetrievalDiagnosticsEnabled && req.RetrievalOnly) {
 		return Response{
 			Answer:           "",
 			Sources:          sources,
@@ -1221,6 +1241,9 @@ func (s *Service) HandleQueryStreaming(w http.ResponseWriter, r *http.Request) {
 	}
 	if resp.TimeToFirstToken != "" {
 		done["ttft"] = resp.TimeToFirstToken
+	}
+	if resp.FeedbackID != "" {
+		done["feedback_id"] = resp.FeedbackID
 	}
 	if resp.TokenUsage != nil {
 		done["token_usage"] = resp.TokenUsage

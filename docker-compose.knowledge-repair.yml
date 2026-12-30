@@ -3,6 +3,7 @@ services:
     environment:
       KNOWLEDGE_REPAIR_URL: http://knowledge-repair-agent:8093
       KNOWLEDGE_REPAIR_TOKEN_FILE: /run/secrets/knowledge_repair_token
+      QA_FEEDBACK_ENABLED: ${QA_FEEDBACK_ENABLED:-false}
     secrets:
       - knowledge_repair_token
 

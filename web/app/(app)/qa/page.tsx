@@ -1,15 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { apiClient } from "@/lib/apiClient";
 import Link from "next/link";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Button } from "@/components/ui/Button";
-import { AlertTriangle, Check, ChevronDown, Loader2, MessageSquareText, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Loader2, MessageSquareText, Send, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import type { AnswerMeta, KnowledgeSpace, Source } from "@/lib/types";
 import { EMPTY_QUERYABLE_SPACES_MESSAGE, preferredKnowledgeSpace, queryableKnowledgeSpaces } from "@/lib/qaSpaces";
+import { AnswerCitations } from "./AnswerCitations";
+import { AnswerFeedback, LinkedAnswerFeedback } from "./AnswerFeedback";
 
 const STRATEGY_LABELS: Record<string, string> = {
   exact_keyword: "精确关键词",
@@ -200,7 +202,7 @@ export default function QaPage() {
           },
         },
         controller.signal,
-        knowledgeSpace ? { knowledge_space_id: knowledgeSpace } : undefined
+        { knowledge_space_id: knowledgeSpace || undefined, track_feedback: true }
       );
       if (failed) return;
       setStatus("done");
@@ -244,6 +246,10 @@ export default function QaPage() {
   return (
     <div className="space-y-6">
       <PageHeader icon={MessageSquareText} title="问答工作台" description="基于已发布的企业文档生成可追溯回答" />
+
+      <Suspense fallback={null}>
+        <LinkedAnswerFeedback activeId={meta.feedback_id} />
+      </Suspense>
 
       <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -386,39 +392,17 @@ export default function QaPage() {
               ) : (
                 <p className="text-slate-400">{status === "streaming" ? phase : ""}</p>
               )}
+              {status === "done" && meta.feedback_id && (
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <AnswerFeedback key={meta.feedback_id} id={meta.feedback_id} />
+                </div>
+              )}
             </Card>
 
             {citations.length > 0 && (
               <Card>
                 <h2 className="mb-3 text-sm font-semibold text-slate-500">引用（{citations.length}）</h2>
-                <div className="space-y-2">
-                  {citations.map((s, i) => (
-                    <details key={s.chunk_id} className="group rounded-lg border border-slate-200">
-                      <summary className="flex cursor-pointer items-center justify-between px-3 py-2 text-sm hover:bg-slate-50">
-                        <span className="flex items-center gap-2">
-                          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-50 text-xs font-medium text-blue-600">
-                            {i + 1}
-                          </span>
-                          <span>
-                            <span className="font-medium text-slate-700">{s.file_name || s.doc_id}</span>
-                            {s.file_name && <span className="mt-0.5 block font-mono text-[11px] text-slate-400">{s.doc_id}</span>}
-                          </span>
-                        </span>
-                        <ChevronDown className="h-3.5 w-3.5 text-slate-400 transition-transform group-open:rotate-180" />
-                      </summary>
-                      <div className="border-t border-slate-100 px-3 py-2">
-                        {(s.effective_date || s.knowledge_base_id || s.applicable_scope) && (
-                          <p className="mb-1.5 text-xs text-slate-400">
-                            {[s.effective_date && `生效 ${s.effective_date}`, s.knowledge_base_id, s.applicable_scope]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </p>
-                        )}
-                        <p className="text-sm text-slate-600">{s.content}</p>
-                      </div>
-                    </details>
-                  ))}
-                </div>
+                <AnswerCitations citations={citations} />
               </Card>
             )}
 
