@@ -11,7 +11,7 @@ import { useAuth } from "@/lib/auth";
 import type { AnswerMeta, KnowledgeSpace, Source } from "@/lib/types";
 import { EMPTY_QUERYABLE_SPACES_MESSAGE, preferredKnowledgeSpace, queryableKnowledgeSpaces } from "@/lib/qaSpaces";
 import { AnswerCitations } from "./AnswerCitations";
-import { AnswerFeedback, LinkedAnswerFeedback } from "./AnswerFeedback";
+import { AnswerFeedback, AnswerFeedbackRecords, LinkedAnswerFeedback } from "./AnswerFeedback";
 
 const STRATEGY_LABELS: Record<string, string> = {
   exact_keyword: "精确关键词",
@@ -243,13 +243,16 @@ export default function QaPage() {
     <div className="space-y-6">
       <PageHeader icon={MessageSquareText} title="问答工作台" description="基于已发布的企业文档生成可追溯回答" />
 
+      <AnswerFeedbackRecords spaces={knowledgeSpaces} />
+
       <Suspense fallback={null}>
-        <LinkedAnswerFeedback activeId={meta.feedback_id} />
+        <LinkedAnswerFeedback />
       </Suspense>
 
       <form onSubmit={onSubmit} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-col gap-2 sm:flex-row">
           <input
+            id="qa-question"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder="输入你的问题，例如：DNQ4/V30 用户手册的生产厂家是谁？"

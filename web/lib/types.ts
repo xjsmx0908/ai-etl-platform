@@ -216,11 +216,30 @@ export type AnswerFeedbackStatus = "queued" | "running" | "confirmed" | "correct
 
 export type AnswerFeedback = {
   status: AnswerFeedbackStatus;
+  question: string;
+  submitted_at: string;
+  expires_at: string | null;
   review_queued?: boolean;
+  resolution?: {
+    outcome: KnowledgeRepairOutcome;
+    reason: string;
+  };
   correction?: {
     answer: string;
     citations: Source[];
   };
+};
+
+export type AnswerFeedbackHistory = {
+  items: {
+    id: string;
+    space_id: string;
+    question: string;
+    status: AnswerFeedbackStatus | "completed";
+    review_queued?: boolean;
+    submitted_at: string;
+  }[];
+  next_cursor?: string;
 };
 
 export type TaskStatus = {
@@ -373,6 +392,31 @@ export type KnowledgeRepairStatus =
 
 export type KnowledgeRepairTool = "search" | "document" | "probe" | "feedback";
 
+export type KnowledgeRepairEvidence = { id: string; name: KnowledgeRepairTool; data: unknown };
+
+export type KnowledgeRepairDiagnosis = {
+  disposition: string;
+  summary: string;
+  recommendation: string;
+  evidence_ids?: string[];
+  tool_calls?: { name: KnowledgeRepairTool; evidence_id: string }[];
+};
+
+export type KnowledgeRepairAction = "no_change" | "not_determined" | "awaiting_source" | "retrieval" | "publication";
+export type KnowledgeRepairOutcome = "no_change" | "not_determined" | "corrected";
+export type KnowledgeRepairStatusFilter = "active" | "all" | KnowledgeRepairStatus;
+
+export type KnowledgeRepairOriginal = {
+  refusal_reason?: string;
+  citations?: {
+    doc_id: string;
+    chunk_id?: string;
+    file_name?: string;
+    document_version_id?: string;
+    generation_id?: string;
+  }[];
+};
+
 export type KnowledgeRepair = {
   id: string;
   space_id: string;
@@ -380,21 +424,30 @@ export type KnowledgeRepair = {
   applicable_scope?: string;
   expected_answer?: string;
   status: KnowledgeRepairStatus;
-  diagnosis?: {
-    disposition: string;
-    summary: string;
-    recommendation: string;
-    evidence_ids: string[];
-    tool_calls: { name: KnowledgeRepairTool; evidence_id: string }[];
+  diagnosis?: KnowledgeRepairDiagnosis;
+  evidence?: KnowledgeRepairEvidence[];
+  feedback_origin?: {
+    answer_id?: string;
+    issue?: string;
+    original?: KnowledgeRepairOriginal;
+    original_reviewable?: boolean;
+    diagnosis?: KnowledgeRepairDiagnosis;
+    evidence?: KnowledgeRepairEvidence[];
   };
-  evidence?: { id: string; name: KnowledgeRepairTool; data: unknown }[];
+  triage?: {
+    id: string;
+    action: KnowledgeRepairAction;
+    note: string;
+    release_request_id?: string;
+  };
+  resolution?: { outcome: KnowledgeRepairOutcome; reason: string };
   verification?: {
     id?: string;
-    release_request_id: string;
-    username: string;
-    document_id: string;
-    document_version_id: string;
-    generation_id: string;
+    release_request_id?: string;
+    username?: string;
+    document_id?: string;
+    document_version_id?: string;
+    generation_id?: string;
     answer: string;
     refusal_reason?: string;
     citations?: {

@@ -10,6 +10,7 @@ import time
 import urllib.request
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 release = runpy.run_path(str(Path(__file__).with_name("release-center-functional-acceptance.py")))
@@ -22,7 +23,19 @@ def require(condition, message):
 
 def accept(api_url, report, fixture):
     project = os.environ.get("COMPOSE_PROJECT_NAME", "")
-    require(project.startswith("ai-etl-knowledge-repair-test"), "An isolated repair test project is required")
+    prefix = "ai-etl-knowledge-repair-test"
+    require(project == prefix or project.startswith(prefix + "-"), "An isolated repair test project is required")
+    location = urlsplit(api_url)
+    require(
+        location.scheme == "http" and location.hostname == "127.0.0.1"
+        and location.port and location.netloc == f"127.0.0.1:{location.port}"
+        and location.path in ("", "/") and not location.query and not location.fragment,
+        "A loopback HTTP URL for the isolated Query API is required",
+    )
+    published_ports = subprocess.check_output(
+        ["docker", "compose", "port", "query-api", "8080"], text=True, timeout=20,
+    ).splitlines()
+    require(location.netloc in published_ports, "API URL does not match the isolated Query API published port")
     runner = release["Runner"](api_url, report, 160)
     request = runner.client.request
     suffix = uuid.uuid4().hex[:8]
@@ -70,7 +83,9 @@ def accept(api_url, report, fixture):
     request("GET", path, member_token, expected=(403,))
     request("POST", "/internal/knowledge-repair/tool", body={"name": "probe"}, expected=(401,))
     request("POST", path + "/close", runner.admin, {}, (400,))
-    request("POST", path + "/close", runner.admin, {"verification_id": str(uuid.uuid4())}, (409,))
+    request("POST", path + "/close", runner.admin, {
+        "triage_id": str(uuid.uuid4()), "verification_id": str(uuid.uuid4()), "reason": "Validated the original incident.",
+    }, (409,))
     agent_service = ["knowledge-repair-agent"]
     subprocess.run(["docker", "compose", "stop", *agent_service], check=True, timeout=30, stdout=subprocess.DEVNULL)
     try:
@@ -95,7 +110,15 @@ def accept(api_url, report, fixture):
     require(0 < len(diagnosis["tool_calls"]) <= 5, "expected bounded tool calls")
     require(set(diagnosis["evidence_ids"]) <= {item["id"] for item in diagnosed["evidence"]}, "evidence references must exist")
     require(request("GET", path, runner.admin)["diagnosis"] == diagnosis, "diagnosis evidence did not persist")
-    verify_body = {"release_request_id": pending["request_id"], "username": member}
+
+    triage_body = {
+        "case_updated_at": diagnosed["updated_at"], "action": "publication", "release_request_id": pending["request_id"],
+        "note": "The authoritative model A manual has arrived and is awaiting approval.",
+    }
+    triaged = request("POST", path + "/triage", runner.admin, triage_body)
+    require(triaged["triage"]["release_request_id"] == pending["request_id"], "the pending release was not bound to the case")
+    request("POST", path + "/triage", runner.admin, {**triage_body, "note": "This stale update must fail."}, (409,))
+    verify_body = {"triage_id": triaged["triage"]["id"], "username": member, "expected_answer": expected}
     request("POST", path + "/verify", runner.admin, verify_body, (409,))
     decision_path = f"/v1/release-center/requests/{pending['request_id']}/decision"
     decision = request("POST", decision_path, runner.reviewer, {"decision": "approved"})
@@ -129,17 +152,30 @@ def accept(api_url, report, fixture):
     replacement_id = replacement["request_id"]
     decision = request("POST", f"/v1/release-center/requests/{replacement_id}/decision", runner.reviewer, {"decision": "approved"})
     require(decision["request"]["state"] == "published", "replacement did not publish")
-    request("POST", path + "/close", runner.admin, {"verification_id": verification["id"]}, (409,))
+    close_body = {
+        "triage_id": verify_body["triage_id"], "verification_id": verification["id"],
+        "reason": "Confirmed the published instruction against the original question.",
+    }
+    request("POST", path + "/close", runner.admin, close_body, (409,))
     request("POST", path + "/verify", runner.admin, verify_body, (409,))
-    replacement_body = {**verify_body, "release_request_id": replacement_id}
+    current = request("GET", path, runner.admin)
+    revised_triage = request("POST", path + "/triage", runner.admin, {
+        **triage_body, "case_updated_at": current["updated_at"], "release_request_id": replacement_id,
+        "note": "Approval superseded the first version. Recheck against the current version of the same manual.",
+    })
+    replacement_body = {**verify_body, "triage_id": revised_triage["triage"]["id"]}
+    request("POST", path + "/close", runner.admin, close_body, (409,))
     previous = request("POST", path + "/verify", runner.admin, replacement_body)
     reverified = request("POST", path + "/verify", runner.admin, replacement_body)
     require(reverified["status"] == "verified" and expected.lower() in reverified["verification"]["answer"].lower(), "replacement did not pass member verification")
-    request("POST", path + "/close", runner.admin, {"verification_id": previous["verification"]["id"]}, (409,))
-    close_body = {"verification_id": reverified["verification"]["id"]}
+    close_body["triage_id"] = replacement_body["triage_id"]
+    request("POST", path + "/close", runner.admin, {**close_body, "verification_id": previous["verification"]["id"]}, (409,))
+    close_body["verification_id"] = reverified["verification"]["id"]
     closed = request("POST", path + "/close", runner.admin, close_body)
     require(closed["status"] == "closed", "admin confirmation did not close the case")
+    require(closed["resolution"] == {"outcome": "corrected", "reason": close_body["reason"]}, "closure did not preserve the resolution")
     require(request("POST", path + "/close", runner.admin, close_body)["status"] == "closed", "close retry is not idempotent")
+    request("POST", path + "/close", runner.admin, {**close_body, "reason": "Different conclusion."}, (409,))
     result = {
         "case_id": case["id"], "space_id": space, "diagnose_seconds": diagnose_seconds,
         "disposition": diagnosis["disposition"], "tools": [call["name"] for call in diagnosis["tool_calls"]],
@@ -148,6 +184,7 @@ def accept(api_url, report, fixture):
         "member_without_access_denied": True, "unauthenticated_callback_denied": True,
         "agent_failure_retryable": True, "superseded_verification_rejected": True,
         "verified_diagnosis_rejected": True, "stale_confirmation_for_same_release_rejected": True,
+        "triage_binds_approval_candidate": True, "stale_triage_rejected": True, "closed_resolution_immutable": True,
     }
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

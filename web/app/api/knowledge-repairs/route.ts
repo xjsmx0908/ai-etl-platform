@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { proxyBackend } from "@/lib/backendProxy";
 
 export function GET(req: NextRequest) {
-  return proxyBackend(req, "/v1/knowledge-repairs");
+  return proxyBackend(req, `/v1/knowledge-repairs${req.nextUrl.search}`);
 }
 
 export async function POST(req: NextRequest) {

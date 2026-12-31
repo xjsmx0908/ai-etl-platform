@@ -143,7 +143,16 @@ func (s *knowledgeRepairAPI) handleCases(w http.ResponseWriter, r *http.Request)
 				return
 			}
 		}
-		items, err := s.store.List(ctx, actor.TenantID, space, offset)
+		status := r.URL.Query().Get("status")
+		switch status {
+		case "":
+			status = "all"
+		case "active", "all", "closed", "open", "diagnosing", "diagnosed", "diagnosis_failed", "verifying", "verified", "verification_failed":
+		default:
+			writeError(w, http.StatusBadRequest, "unknown repair status")
+			return
+		}
+		items, err := s.store.List(ctx, actor.TenantID, space, status, offset)
 		if err != nil {
 			writeRepairStoreError(w, err)
 			return
@@ -213,20 +222,25 @@ func (s *knowledgeRepairAPI) handleCase(w http.ResponseWriter, r *http.Request) 
 	switch action {
 	case "diagnose":
 		s.diagnose(w, r, actor, item)
+	case "triage":
+		s.triage(w, r, actor, item)
 	case "verify":
 		s.verify(w, r, actor, item)
 	case "close":
 		var input struct {
+			TriageID       string `json:"triage_id"`
 			VerificationID string `json:"verification_id"`
+			Reason         string `json:"reason"`
 		}
 		if !decodeJSONBody(w, r, &input, defaultJSONBodyBytes, "invalid repair confirmation") {
 			return
 		}
-		if input.VerificationID == "" || len(input.VerificationID) > 64 {
-			writeError(w, http.StatusBadRequest, "verification ID is required")
+		input.Reason = strings.TrimSpace(input.Reason)
+		if _, err := uuid.Parse(input.TriageID); err != nil || len(input.VerificationID) > 64 || !validRepairNote(input.Reason) {
+			writeError(w, http.StatusBadRequest, "triage ID and a shareable conclusion up to 1000 characters are required")
 			return
 		}
-		item, changed, err := s.store.Close(r.Context(), actor.TenantID, item.ID, input.VerificationID)
+		item, changed, err := s.store.Close(r.Context(), actor.TenantID, item.ID, input.TriageID, input.VerificationID, input.Reason)
 		if err != nil {
 			writeRepairStoreError(w, err)
 			return
@@ -244,6 +258,8 @@ func writeRepairStoreError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, knowledgerepair.ErrNotFound):
 		writeError(w, http.StatusNotFound, knowledgerepair.ErrNotFound.Error())
+	case errors.Is(err, knowledgerepair.ErrOriginalUnavailable):
+		writeError(w, http.StatusConflict, knowledgerepair.ErrOriginalUnavailable.Error())
 	case errors.Is(err, knowledgerepair.ErrConflict):
 		writeError(w, http.StatusConflict, knowledgerepair.ErrConflict.Error())
 	default:
@@ -302,7 +318,7 @@ func (s *knowledgeRepairAPI) diagnose(w http.ResponseWriter, r *http.Request, ac
 	ctx, cancel := context.WithTimeout(r.Context(), repairTimeout)
 	defer cancel()
 	runID := uuid.NewString()
-	item, err := s.store.Begin(ctx, actor.TenantID, item.ID, runID, "diagnosing", "")
+	item, err := s.store.Begin(ctx, actor.TenantID, item.ID, runID, "diagnosing", "", "")
 	if err != nil {
 		writeRepairStoreError(w, err)
 		return

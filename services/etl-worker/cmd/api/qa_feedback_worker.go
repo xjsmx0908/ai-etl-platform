@@ -87,6 +87,10 @@ func (service *answerFeedbackAPI) runNext(ctx context.Context) bool {
 		}
 		return false
 	}
+	if item.RecoveryOnly {
+		service.finishFailedFeedback(ctx, item)
+		return true
+	}
 
 	inspectCtx, cancelInspect := context.WithTimeout(ctx, feedbackTimeout)
 	result, repair, err := service.inspect(inspectCtx, item)
@@ -94,21 +98,21 @@ func (service *answerFeedbackAPI) runNext(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	writeCtx, cancelWrite := context.WithTimeout(ctx, 4*time.Second)
-	defer cancelWrite()
 	if err != nil {
 		slog.Warn("answer feedback diagnosis failed", "answer_id", item.Snapshot.ID, "attempt", item.Attempts)
 		if item.Attempts < feedbackAttempts {
+			writeCtx, cancelWrite := context.WithTimeout(ctx, 4*time.Second)
+			defer cancelWrite()
 			if retryErr := service.store.Retry(writeCtx, item, feedbackAttempts); retryErr != nil {
 				slog.Warn("could not reschedule answer feedback", "answer_id", item.Snapshot.ID)
 			}
 			return true
 		}
-		if finishErr := service.store.Complete(writeCtx, item, knowledgerepair.FeedbackFailed, nil, nil); finishErr != nil {
-			slog.Warn("could not persist failed answer feedback", "answer_id", item.Snapshot.ID)
-		}
+		service.finishFailedFeedback(ctx, item)
 		return true
 	}
+	writeCtx, cancelWrite := context.WithTimeout(ctx, 4*time.Second)
+	defer cancelWrite()
 	payload, err := json.Marshal(result)
 	if err == nil {
 		err = service.store.Complete(writeCtx, item, knowledgerepair.FeedbackCompleted, payload, repair)
@@ -117,6 +121,26 @@ func (service *answerFeedbackAPI) runNext(ctx context.Context) bool {
 		slog.Warn("could not persist answer feedback result", "answer_id", item.Snapshot.ID)
 	}
 	return true
+}
+
+func (service *answerFeedbackAPI) finishFailedFeedback(ctx context.Context, item knowledgerepair.Feedback) {
+	writeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var repair *knowledgerepair.Case
+	if item.Snapshot.SpaceID != "user-uploads" {
+		_, err := service.currentAccess(writeCtx, item.Snapshot)
+		if err == nil {
+			repair = feedbackRepairCase(item, "自动核查重试后仍未完成，请人工复核用户提出的疑点。", nil, nil)
+			repair.Status = "diagnosis_failed"
+		} else if !errors.Is(err, knowledgecatalog.ErrForbidden) && !errors.Is(err, knowledgecatalog.ErrNotFound) {
+			slog.Warn("could not verify access to hand off failed answer feedback", "answer_id", item.Snapshot.ID)
+			return
+		}
+	}
+	result := json.RawMessage(`{"reason":"retry_exhausted"}`)
+	if err := service.store.Complete(writeCtx, item, knowledgerepair.FeedbackFailed, result, repair); err != nil {
+		slog.Warn("could not persist failed answer feedback", "answer_id", item.Snapshot.ID)
+	}
 }
 
 func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerepair.Feedback) (feedbackResult, *knowledgerepair.Case, error) {
@@ -395,6 +419,7 @@ func feedbackRepairCase(item knowledgerepair.Feedback, summary string, evidence 
 	evidenceID := uuid.NewString()
 	repair := &knowledgerepair.Case{
 		ID: uuid.NewString(), SpaceID: item.Snapshot.SpaceID, Question: item.Snapshot.Question, Status: "diagnosed",
+		FeedbackOrigin: &knowledgerepair.FeedbackOrigin{Issue: feedbackHandoffIssue(item.Comment)},
 		Diagnosis: &knowledgerepair.Diagnosis{
 			Disposition: "inconclusive", Summary: summary,
 			Recommendation: "核对资料责任人和现行版本。需要修订正式知识时，走知识发布审批。",
@@ -415,4 +440,17 @@ func feedbackRepairCase(item knowledgerepair.Feedback, summary string, evidence 
 		repair.Evidence = append(repair.Evidence, knowledgerepair.Evidence{ID: searchID, Name: "search", Data: raw})
 	}
 	return repair
+}
+
+func feedbackHandoffIssue(comment string) string {
+	comment = strings.TrimSpace(comment)
+	if !utf8.ValidString(comment) || utf8.RuneCountInString(comment) > feedbackMaxNote || releasecenter.ContainsSensitiveData(comment) {
+		return ""
+	}
+	return strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) && char != '\n' && char != '\t' {
+			return -1
+		}
+		return char
+	}, comment)
 }

@@ -76,6 +76,38 @@ type feedbackHTTPStore struct {
 	submissions int
 }
 
+func (store *feedbackHTTPStore) SaveSnapshot(_ context.Context, snapshot knowledgerepair.AnswerSnapshot) error {
+	store.item.Snapshot = snapshot
+	return nil
+}
+
+func TestFeedbackSnapshotSeparatesCitationsFromRetrievedSources(t *testing.T) {
+	store := &feedbackHTTPStore{}
+	service := &answerFeedbackAPI{store: store}
+	cited := query.SourceContext{DocID: "manual-a", ChunkID: "a-1", DocumentVersionID: "v1", GenerationID: "g1", Content: "cited excerpt"}
+	candidate := query.SourceContext{DocID: "manual-b", ChunkID: "b-1", DocumentVersionID: "v2", GenerationID: "g2", Content: "uncited excerpt"}
+	response := query.Response{Answer: "Apply online.", Citations: []query.SourceContext{cited}, RetrievedSources: []query.SourceContext{candidate, cited}}
+	if id := service.saveSnapshot(context.Background(), query.AccessContext{TenantID: "acme", UserID: "owner", Role: "user"},
+		query.Request{Question: "How do I apply?"}, response, "manuals"); id == "" {
+		t.Fatal("missing feedback snapshot")
+	}
+	var original feedbackOriginal
+	if err := json.Unmarshal(store.item.Snapshot.Answer, &original); err != nil {
+		t.Fatal(err)
+	}
+	want := knowledgerepair.FeedbackCitationIdentity{DocID: "manual-a", ChunkID: "a-1", DocumentVersionID: "v1", GenerationID: "g1"}
+	if len(original.Citations) != 1 || original.Citations[0] != want {
+		t.Fatalf("original citations = %+v, want %+v", original.Citations, want)
+	}
+	var retrieved []feedbackSource
+	if err := json.Unmarshal(store.item.Snapshot.Citations, &retrieved); err != nil {
+		t.Fatal(err)
+	}
+	if len(retrieved) != 2 || retrieved[0].DocID != "manual-b" || retrieved[0].Content != "" || retrieved[1].Content != "" {
+		t.Fatalf("retrieved candidates = %+v", retrieved)
+	}
+}
+
 func (store *feedbackHTTPStore) GetSnapshot(_ context.Context, tenant, subject, id string) (knowledgerepair.AnswerSnapshot, error) {
 	snapshot := store.item.Snapshot
 	if tenant != snapshot.TenantID || subject != snapshot.Subject || id != snapshot.ID {
@@ -266,6 +298,7 @@ type feedbackJobStore struct {
 	job        knowledgerepair.Feedback
 	retryCount int
 	status     knowledgerepair.FeedbackStatus
+	repair     *knowledgerepair.Case
 }
 
 func (store *feedbackJobStore) Claim(context.Context, time.Duration, int) (knowledgerepair.Feedback, error) {
@@ -277,8 +310,9 @@ func (store *feedbackJobStore) Retry(context.Context, knowledgerepair.Feedback, 
 	return nil
 }
 
-func (store *feedbackJobStore) Complete(_ context.Context, _ knowledgerepair.Feedback, status knowledgerepair.FeedbackStatus, _ json.RawMessage, _ *knowledgerepair.Case) error {
+func (store *feedbackJobStore) Complete(_ context.Context, _ knowledgerepair.Feedback, status knowledgerepair.FeedbackStatus, _ json.RawMessage, repair *knowledgerepair.Case) error {
 	store.status = status
+	store.repair = repair
 	return nil
 }
 
@@ -309,6 +343,49 @@ func TestFeedbackWorkerRetriesAgentFailureUntilExhausted(t *testing.T) {
 	store.job.Attempts = feedbackAttempts
 	if !service.runNext(ctx) || store.retryCount != 1 || store.status != knowledgerepair.FeedbackFailed {
 		t.Fatalf("exhausted attempts: retries=%d status=%q", store.retryCount, store.status)
+	}
+	if store.repair == nil || store.repair.Status != "diagnosis_failed" {
+		t.Fatalf("exhausted attempt did not create a failed diagnosis for review: %+v", store.repair)
+	}
+}
+
+func TestFeedbackWorkerRecoversExhaustedLeaseWithoutAgent(t *testing.T) {
+	ctx := context.Background()
+	users := newFakeUserStore()
+	user := userstore.User{TenantID: "acme", Username: "owner", Role: "user", Active: true}
+	if err := users.Create(ctx, &user); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, space string
+		accessErr   error
+		status      knowledgerepair.FeedbackStatus
+		handoff     bool
+	}{
+		{name: "managed", space: "manuals", status: knowledgerepair.FeedbackFailed, handoff: true},
+		{name: "personal", space: "user-uploads", status: knowledgerepair.FeedbackFailed},
+		{name: "revoked", space: "manuals", accessErr: knowledgecatalog.ErrForbidden, status: knowledgerepair.FeedbackFailed},
+		{name: "access unavailable", space: "manuals", accessErr: errors.New("database temporarily unavailable")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &feedbackJobStore{job: knowledgerepair.Feedback{
+				Snapshot: knowledgerepair.AnswerSnapshot{
+					ID: uuid.NewString(), TenantID: user.TenantID, Subject: user.ID, SpaceID: test.space,
+					Question: "What is the limit?", Authorization: json.RawMessage(`{"role":"user"}`),
+				},
+				Comment: "Confirm the limit for model A", Attempts: feedbackAttempts, RecoveryOnly: true,
+			}}
+			service := answerFeedbackAPI{
+				store: store, queries: feedbackHTTPQueries{spaceErr: test.accessErr},
+				repairs: &knowledgeRepairAPI{users: users},
+			}
+			if !service.runNext(ctx) || store.retryCount != 0 || store.status != test.status || (store.repair != nil) != test.handoff {
+				t.Fatalf("recovery: retries=%d status=%q repair=%+v", store.retryCount, store.status, store.repair)
+			}
+			if store.repair != nil && (store.repair.Status != "diagnosis_failed" || store.repair.FeedbackOrigin.Issue != store.job.Comment) {
+				t.Fatalf("incorrect work order: %+v", store.repair)
+			}
+		})
 	}
 }
 
@@ -359,8 +436,10 @@ func TestAnswerFeedbackHTTPAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			scope, _ := json.Marshal(feedbackAccess{Role: originalRole})
+			submittedAt := time.Now().UTC().Truncate(time.Second)
 			snapshot := knowledgerepair.AnswerSnapshot{
 				ID: uuid.NewString(), TenantID: user.TenantID, Subject: user.ID, SpaceID: "manuals", Authorization: scope,
+				Question: "Which procedure applies?", ExpiresAt: submittedAt.Add(time.Hour),
 			}
 			originalGeneration := "g2"
 			if test.staleOriginal {
@@ -379,7 +458,7 @@ func TestAnswerFeedbackHTTPAccess(t *testing.T) {
 				}},
 			}})
 			store := &feedbackHTTPStore{item: knowledgerepair.Feedback{
-				Snapshot: snapshot, Status: knowledgerepair.FeedbackCompleted, Result: result,
+				Snapshot: snapshot, Status: knowledgerepair.FeedbackCompleted, Result: result, CreatedAt: submittedAt,
 			}}
 			documentSpace, generation := test.documentSpace, test.generation
 			if documentSpace == "" {
@@ -430,9 +509,13 @@ func TestAnswerFeedbackHTTPAccess(t *testing.T) {
 				t.Fatalf("stored note=%q", store.item.Comment)
 			}
 			if test.status != "" {
-				var output feedbackResult
+				var output feedbackDetails
 				if err := json.Unmarshal(recorder.Body.Bytes(), &output); err != nil || output.Status != test.status {
 					t.Fatalf("body=%s want status=%s error=%v", recorder.Body.String(), test.status, err)
+				}
+				if output.Question != snapshot.Question || !output.SubmittedAt.Equal(submittedAt) ||
+					output.ExpiresAt == nil || !output.ExpiresAt.Equal(snapshot.ExpiresAt) {
+					t.Fatalf("missing authorized tracking details: %+v", output)
 				}
 				showCorrection := test.status == "corrected" || test.status == "confirmed"
 				if showCorrection && (output.Correction == nil || output.Correction.Answer != quote) {

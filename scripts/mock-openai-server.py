@@ -11,13 +11,13 @@ import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Event
 from typing import Any
 
 
 class Handler(BaseHTTPRequestHandler):
     server: "MockServer"
     anchor_re = re.compile(r"alpha[0-9a-z-]*", re.IGNORECASE)
+    expiry_re = re.compile(r"\brelease-acceptance-(expiry-[0-9a-f]{8})-hold\b")
     # Matches the query-api prompt's document envelope:
     #   <document doc_id="...">\n<content>\n</document>
     source_re = re.compile(
@@ -146,10 +146,11 @@ class Handler(BaseHTTPRequestHandler):
         if "release-acceptance-recovery-hold" in prompt:
             if not self._wait_for_fitness_release("recovery"):
                 return
-        elif "release-acceptance-expiry-hold" in prompt:
-            if self.server.expiry_seen.is_set() and not self._wait_for_fitness_release("expiry"):
+        elif expiry := self.expiry_re.search(prompt):
+            fixture = expiry.group(1)
+            marker = Path(f"/tmp/release-acceptance-{fixture}.armed")
+            if marker.exists() and not self._allow_expiry_classification(fixture, marker.with_suffix(".started")):
                 return
-            self.server.expiry_seen.set()
         if "release-acceptance-http-error" in prompt:
             self._write_json(503, {"error": "classification unavailable"})
             return
@@ -169,6 +170,13 @@ class Handler(BaseHTTPRequestHandler):
             })
         except (BrokenPipeError, ConnectionResetError):
             return
+
+    def _allow_expiry_classification(self, fixture: str, started: Path) -> bool:
+        try:
+            started.touch(exist_ok=False)
+        except FileExistsError:
+            return self._wait_for_fitness_release(fixture)
+        return True
 
     def _wait_for_fitness_release(self, fixture: str) -> bool:
         waiting = Path(f"/tmp/release-acceptance-{fixture}.waiting")
@@ -311,7 +319,6 @@ class MockServer(ThreadingHTTPServer):
     embed_dim: int
     release_fitness = False
     qa_feedback = False
-    expiry_seen: Event
 
 
 def main() -> None:
@@ -327,7 +334,6 @@ def main() -> None:
     server.embed_dim = args.dim
     server.release_fitness = args.release_fitness
     server.qa_feedback = args.qa_feedback
-    server.expiry_seen = Event()
     print(f"mock-openai-server listening on {args.host}:{args.port}, dim={args.dim}")
     server.serve_forever()
 

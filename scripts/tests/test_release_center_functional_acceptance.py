@@ -83,15 +83,21 @@ class ReleaseCenterFunctionalAcceptanceTests(unittest.TestCase):
 
     def test_expiry_controls_only_the_classification_fixture(self):
         driver = load_driver()
-        with patch.object(driver, "compose", return_value=False) as compose:
-            self.assertFalse(driver.classification_waiting("expiry"))
+        fixture = "expiry-123456ab"
+        with patch.object(driver, "compose") as compose:
+            driver.arm_classification(fixture)
             compose.assert_called_once_with(
-                "exec", "-T", "release-model", "test", "-f", "/tmp/release-acceptance-expiry.waiting", check=False
+                "exec", "-T", "release-model", "touch", f"/tmp/release-acceptance-{fixture}.armed"
+            )
+        with patch.object(driver, "compose", return_value=False) as compose:
+            self.assertFalse(driver.classification_waiting(fixture))
+            compose.assert_called_once_with(
+                "exec", "-T", "release-model", "test", "-f", f"/tmp/release-acceptance-{fixture}.waiting", check=False
             )
         with patch.object(driver, "compose") as compose:
-            driver.release_classification("expiry")
+            driver.release_classification(fixture)
             compose.assert_called_once_with(
-                "exec", "-T", "release-model", "touch", "/tmp/release-acceptance-expiry.released"
+                "exec", "-T", "release-model", "touch", f"/tmp/release-acceptance-{fixture}.released"
             )
 
 
