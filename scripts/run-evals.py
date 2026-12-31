@@ -94,7 +94,7 @@ NEGATIVE_FALLBACK_MARKERS = (
 )
 
 # Dataset tokens that express "cite the source" rather than a literal substring.
-# They are validated against the response's sources[].doc_id, not the answer text.
+# They are validated against the response's citations[].doc_id.
 CITATION_MARKER_TOKENS = frozenset({"来源:", "来源：", "来源"})
 
 
@@ -1240,7 +1240,8 @@ def evaluate_answer_assertions(
     enable_answer_assertions: bool,
     required_doc_ids: Sequence[str] = (),
 ) -> Dict[str, Any]:
-    answer = str((payload or {}).get("answer") or "").strip()
+    payload = payload or {}
+    answer = str(payload.get("answer") or "").strip()
     answer_lower = answer.lower()
     key_facts = [
         token.strip()
@@ -1284,13 +1285,19 @@ def evaluate_answer_assertions(
             "answer_cited_doc_ids": [],
         })
 
-    sources = (payload or {}).get("sources") or []
-    source_doc_ids = []
-    for src in sources:
-        doc_id = str(src.get("doc_id", "")).strip()
-        if doc_id:
-            source_doc_ids.append(doc_id)
-    cited = sorted({doc_id for doc_id in set(source_doc_ids).union(acceptable_doc_ids) if doc_id and doc_id in answer})
+    source_doc_ids = {str(source.get("doc_id", "")).strip() for source in payload.get("sources") or []}
+    if "citations" in payload:
+        citation_entries = payload["citations"]
+        cited_doc_ids = set()
+        if isinstance(citation_entries, list):
+            for citation in citation_entries:
+                doc_id = citation.get("doc_id") if isinstance(citation, dict) else None
+                if isinstance(doc_id, str) and doc_id.strip():
+                    cited_doc_ids.add(doc_id.strip())
+        cited_doc_ids.intersection_update(source_doc_ids)
+    else:
+        cited_doc_ids = {doc_id for doc_id in source_doc_ids.union(acceptable_doc_ids) if doc_id and doc_id in answer}
+    cited = sorted(cited_doc_ids)
     required_citations = set(required_doc_ids)
     source_citation_ok = (not case.require_source_citation) or (
         required_citations.issubset(cited) if required_citations else bool(cited)
