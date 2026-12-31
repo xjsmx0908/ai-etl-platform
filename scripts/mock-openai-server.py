@@ -126,6 +126,7 @@ class Handler(BaseHTTPRequestHandler):
             "qa-feedback-fixture-follow-up": "corrects",
         }.get(case["report"], "needs_review")
         result = {
+            "missing_requirements": [],
             "disposition": disposition if citations else "needs_review",
             "summary": "Fixture review of the published procedure.",
             "citations": citations if disposition != "needs_review" else [],

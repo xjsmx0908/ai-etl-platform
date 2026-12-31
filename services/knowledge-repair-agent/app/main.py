@@ -21,7 +21,7 @@ from .schemas import (
 from .settings import Settings
 
 MAX_REQUEST_BYTES = 32 * 1024
-MAX_FEEDBACK_REQUEST_BYTES = 64 * 1024
+MAX_FEEDBACK_REQUEST_BYTES = 256 * 1024
 RequestSchema = TypeVar("RequestSchema", bound=StrictModel)
 logger = logging.getLogger(__name__)
 

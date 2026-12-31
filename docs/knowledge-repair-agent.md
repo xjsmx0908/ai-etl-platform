@@ -37,7 +37,7 @@ docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml up -
 docker compose -f docker-compose.yml -f docker-compose.knowledge-repair.yml ps query-api web knowledge-repair-agent
 ```
 
-启动时 Query API 执行 `0033_knowledge_repairs.up.sql` 和 `0034_knowledge_repair_feedback.up.sql`。Agent 只在 Compose 网络提供 HTTP 服务，默认资源上限为 256 MiB 和 1 CPU。切换后检查 Query API `/healthz`、Agent 容器健康状态、Web 登录与管理员入口。用已批准的测试问题发起反馈，确认核查证据和终态。
+启动时 Query API 执行疑难知识修复迁移 `0033` 至 `0035`。反馈建单保存原问答的适用范围，排查和复验沿用该范围。仍有原反馈快照且带适用范围的旧修复单，如有待确认的复验结果，需要重新复验。Agent 只在 Compose 网络提供 HTTP 服务，默认资源上限为 256 MiB 和 1 CPU。切换后检查 Query API `/healthz`、Agent 容器健康状态、Web 登录与管理员入口。用已批准的测试问题发起反馈，确认核查证据和终态。
 
 需要回滚时，以修复覆盖文件停止 `knowledge-repair-agent`。使用原基础配置及固定原镜像标签的回滚覆盖文件，对 `query-api web` 执行 `up -d --no-deps --no-build --pull never`。保留 PostgreSQL 的 `knowledge_repairs` 表和已经生成的记录，以便以后重新启用。回滚后复查登录与普通问答。
 

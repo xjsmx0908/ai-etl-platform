@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ai-etl-pipeline/internal/db"
+	"ai-etl-pipeline/internal/migrations"
 	"github.com/google/uuid"
 )
 
@@ -159,7 +160,7 @@ func TestPostgresFeedbackRetryAndCompletion(t *testing.T) {
 		t.Fatalf("completion: %+v, %v", item, err)
 	}
 	if saved, err := repairs.Get(ctx, snapshot.TenantID, repair.ID); err != nil || saved.Question != snapshot.Question ||
-		saved.SpaceID != snapshot.SpaceID || saved.Status != "diagnosed" || saved.Diagnosis == nil {
+		saved.SpaceID != snapshot.SpaceID || saved.ApplicableScope != "factory" || saved.Status != "diagnosed" || saved.Diagnosis == nil {
 		t.Fatalf("linked work order: %+v, %v", saved, err)
 	}
 
@@ -189,11 +190,107 @@ func TestPostgresFeedbackRetryAndCompletion(t *testing.T) {
 	if removed, err := store.PurgeExpired(ctx, 1); err != nil || removed != 1 {
 		t.Fatalf("purged %d expired snapshot(s), error %v", removed, err)
 	}
-	if _, err := repairs.Get(ctx, snapshot.TenantID, repair.ID); err != nil {
-		t.Fatalf("purge removed linked repair: %v", err)
+	if saved, err := repairs.Get(ctx, snapshot.TenantID, repair.ID); err != nil || saved.ApplicableScope != "factory" {
+		t.Fatalf("purge removed linked repair scope: %+v, %v", saved, err)
 	}
 	if _, err := store.Get(ctx, exhausted.TenantID, exhausted.Subject, exhausted.ID); err != nil {
 		t.Fatalf("purge removed live feedback: %v", err)
+	}
+}
+
+func TestPostgresRepairScopeMigrationBackfillsExistingFeedback(t *testing.T) {
+	pool, feedback, ctx, snapshot := newFeedbackFixture(t)
+	if _, err := feedback.Create(ctx, snapshot.TenantID, snapshot.Subject, snapshot.ID, "Wrong scope"); err != nil {
+		t.Fatal(err)
+	}
+	item, err := feedback.Claim(ctx, time.Minute, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repair := Case{ID: uuid.NewString(), Status: "diagnosed"}
+	if err := feedback.Complete(ctx, item, FeedbackCompleted, nil, &repair); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE knowledge_repairs SET status='verified',
+		verification='{"verified_at":"2026-01-01T12:34:56Z"}' WHERE tenant_id=$1 AND id=$2`, snapshot.TenantID, repair.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER TABLE knowledge_repairs DROP COLUMN applicable_scope;
+		DELETE FROM schema_migrations WHERE version='0035_knowledge_repair_applicable_scope.up.sql'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := NewStore(pool).Get(ctx, snapshot.TenantID, repair.ID); err != nil || saved.ApplicableScope != "factory" ||
+		saved.Status != "verification_failed" || saved.Verification != nil || saved.Error == "" {
+		t.Fatalf("migrated scoped repair: %+v, %v", saved, err)
+	}
+}
+
+func TestPostgresFeedbackRejectsWritesBlockedPastLease(t *testing.T) {
+	for _, operation := range []string{"complete", "retry"} {
+		t.Run(operation, func(t *testing.T) {
+			pool, store, ctx, snapshot := newFeedbackFixture(t)
+			if _, err := store.Create(ctx, snapshot.TenantID, snapshot.Subject, snapshot.ID, "Wrong model"); err != nil {
+				t.Fatal(err)
+			}
+			const maxAttempts = 2
+			item, err := store.Claim(ctx, 2*time.Second, maxAttempts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			blocker, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = blocker.Rollback(ctx) }()
+			var deadline time.Time
+			var blockerPID int
+			if err := blocker.QueryRow(ctx, `SELECT run_until, pg_backend_pid() FROM knowledge_repair_feedback
+				WHERE tenant_id=$1 AND answer_id=$2 FOR UPDATE`, snapshot.TenantID, snapshot.ID).Scan(&deadline, &blockerPID); err != nil {
+				t.Fatal(err)
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				if operation == "complete" {
+					done <- store.Complete(ctx, item, FeedbackCompleted, nil, nil)
+					return
+				}
+				done <- store.Retry(ctx, item, maxAttempts)
+			}()
+			poll := time.NewTicker(10 * time.Millisecond)
+			defer poll.Stop()
+			for blocked := false; !blocked; {
+				if err := pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+					WHERE $1=ANY(pg_blocking_pids(pid)))`, blockerPID).Scan(&blocked); err != nil {
+					t.Fatal(err)
+				}
+				if !blocked {
+					select {
+					case result := <-done:
+						t.Fatalf("%s did not wait for the row lock: %v", operation, result)
+					case <-poll.C:
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					}
+				}
+			}
+			if _, err := blocker.Exec(ctx, `SELECT pg_sleep_until($1)`, deadline.Add(time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if err := blocker.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; !errors.Is(err, ErrConflict) {
+				t.Fatalf("%s after lease expiry: %v", operation, err)
+			}
+			claimed, err := store.Claim(ctx, time.Minute, maxAttempts)
+			if err != nil || claimed.RunID == item.RunID || claimed.Attempts != 2 {
+				t.Fatalf("recover expired lease: %+v, %v", claimed, err)
+			}
+		})
 	}
 }
 
@@ -210,7 +307,7 @@ func newFeedbackFixture(t *testing.T) (*db.Pool, *FeedbackStore, context.Context
 	now := time.Now()
 	snapshot := AnswerSnapshot{
 		ID: uuid.NewString(), TenantID: "alpha", Subject: "reader", SpaceID: "policies", Question: "What is the limit?",
-		Answer: json.RawMessage(`"Ten days."`), Citations: json.RawMessage(`[]`), Authorization: json.RawMessage(`{}`),
+		Answer: json.RawMessage(`"Ten days."`), Citations: json.RawMessage(`[]`), Authorization: json.RawMessage(`{"applicable_scope":"factory"}`),
 		CreatedAt: now, ExpiresAt: now.Add(time.Hour),
 	}
 	if err := store.SaveSnapshot(ctx, snapshot); err != nil {

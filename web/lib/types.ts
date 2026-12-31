@@ -377,6 +377,7 @@ export type KnowledgeRepair = {
   id: string;
   space_id: string;
   question: string;
+  applicable_scope?: string;
   expected_answer?: string;
   status: KnowledgeRepairStatus;
   diagnosis?: {
@@ -388,6 +389,7 @@ export type KnowledgeRepair = {
   };
   evidence?: { id: string; name: KnowledgeRepairTool; data: unknown }[];
   verification?: {
+    id?: string;
     release_request_id: string;
     username: string;
     document_id: string;

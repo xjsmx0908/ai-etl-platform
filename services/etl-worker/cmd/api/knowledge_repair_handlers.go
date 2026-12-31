@@ -216,16 +216,24 @@ func (s *knowledgeRepairAPI) handleCase(w http.ResponseWriter, r *http.Request) 
 	case "verify":
 		s.verify(w, r, actor, item)
 	case "close":
-		if item.Status == "closed" {
-			writeJSON(w, http.StatusOK, item)
+		var input struct {
+			VerificationID string `json:"verification_id"`
+		}
+		if !decodeJSONBody(w, r, &input, defaultJSONBodyBytes, "invalid repair confirmation") {
 			return
 		}
-		item, err = s.store.Close(r.Context(), actor.TenantID, item.ID)
+		if input.VerificationID == "" || len(input.VerificationID) > 64 {
+			writeError(w, http.StatusBadRequest, "verification ID is required")
+			return
+		}
+		item, changed, err := s.store.Close(r.Context(), actor.TenantID, item.ID, input.VerificationID)
 		if err != nil {
 			writeRepairStoreError(w, err)
 			return
 		}
-		s.auditCase(r.Context(), actor, item, "close", audit.ResultSuccess)
+		if changed {
+			s.auditCase(r.Context(), actor, item, "close", audit.ResultSuccess)
+		}
 		writeJSON(w, http.StatusOK, item)
 	default:
 		writeError(w, http.StatusNotFound, "unknown repair action")
@@ -279,6 +287,10 @@ func (s *knowledgeRepairAPI) finish(w http.ResponseWriter, actor auth.Principal,
 }
 
 func (s *knowledgeRepairAPI) diagnose(w http.ResponseWriter, r *http.Request, actor auth.Principal, item knowledgerepair.Case) {
+	if item.Status == "verified" || item.Status == "closed" {
+		writeRepairStoreError(w, knowledgerepair.ErrConflict)
+		return
+	}
 	if s.agentURL == "" {
 		writeError(w, http.StatusServiceUnavailable, "knowledge repair agent is disabled")
 		return
@@ -296,7 +308,7 @@ func (s *knowledgeRepairAPI) diagnose(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	run := &repairRun{
-		ctx: ctx, actor: actor, spaceID: item.SpaceID, question: item.Question,
+		ctx: ctx, actor: actor, spaceID: item.SpaceID, question: item.Question, applicableScope: item.ApplicableScope,
 	}
 	token := uuid.NewString() + uuid.NewString()
 	s.runsMu.Lock()

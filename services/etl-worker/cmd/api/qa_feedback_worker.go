@@ -10,20 +10,23 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
+	"ai-etl-pipeline/internal/indexmanifest"
 	"ai-etl-pipeline/internal/knowledgecatalog"
 	"ai-etl-pipeline/internal/knowledgerepair"
-	"ai-etl-pipeline/internal/publicationworkflow"
 	"ai-etl-pipeline/internal/query"
 	"ai-etl-pipeline/internal/releasecenter"
+	"ai-etl-pipeline/internal/retrieval"
 	"github.com/google/uuid"
 )
 
 const (
-	feedbackLease    = 2 * time.Minute
-	feedbackTimeout  = 75 * time.Second
-	feedbackAttempts = 2
+	feedbackLease     = 2 * time.Minute
+	feedbackTimeout   = 75 * time.Second
+	feedbackAttempts  = 2
+	feedbackBodyLimit = 256 << 10
 )
 
 type feedbackEvidence struct {
@@ -141,20 +144,23 @@ func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerep
 	sources := make(map[string]feedbackSource, 2*request.TopK)
 	var decision feedbackDecision
 	for remaining := 1; remaining >= 0; remaining-- {
-		for _, source := range originalSources {
-			visible, err := service.currentSource(ctx, access, snapshot.SpaceID, source)
-			if err != nil {
-				return feedbackResult{}, nil, err
-			}
-			if !visible {
-				return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "原回答所用资料已无法核对当前发布版本，请重新核对。", nil, nil), nil
-			}
-		}
 		before := len(evidence)
 		var conflict bool
-		evidence, conflict, err = service.collectFeedbackEvidence(ctx, request, access, evidence, sources)
+		evidence, conflict, err = service.collectFeedbackEvidence(ctx, request, snapshot.Question, access, evidence, sources)
 		if err != nil {
 			return feedbackResult{}, nil, err
+		}
+		access, err = service.currentAccess(ctx, snapshot)
+		if errors.Is(err, knowledgecatalog.ErrForbidden) || errors.Is(err, knowledgecatalog.ErrNotFound) {
+			return feedbackResult{Status: "needs_review"}, nil, nil
+		}
+		if err != nil {
+			return feedbackResult{}, nil, err
+		}
+		if visible, err := service.feedbackSourcesVisible(ctx, access, snapshot.SpaceID, originalSources, sources); err != nil {
+			return feedbackResult{}, nil, err
+		} else if !visible {
+			return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "诊断期间资料访问范围发生变化，请核对当前发布版本。", nil, nil), nil
 		}
 		if conflict {
 			return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "当前已发布资料存在冲突，请核对适用范围和权威来源。", evidence, sources), nil
@@ -170,22 +176,6 @@ func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerep
 			break
 		}
 		request.Question = decision.FollowUpQuery
-		access, err = service.currentAccess(ctx, snapshot)
-		if errors.Is(err, knowledgecatalog.ErrForbidden) || errors.Is(err, knowledgecatalog.ErrNotFound) {
-			return feedbackResult{Status: "needs_review"}, nil, nil
-		}
-		if err != nil {
-			return feedbackResult{}, nil, err
-		}
-		for _, source := range sources {
-			visible, err := service.currentSource(ctx, access, snapshot.SpaceID, source)
-			if err != nil {
-				return feedbackResult{}, nil, err
-			}
-			if !visible {
-				return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "诊断期间资料访问范围发生变化，请核对当前发布版本。", nil, nil), nil
-			}
-		}
 	}
 	access, err = service.currentAccess(ctx, snapshot)
 	if errors.Is(err, knowledgecatalog.ErrForbidden) || errors.Is(err, knowledgecatalog.ErrNotFound) {
@@ -194,23 +184,10 @@ func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerep
 	if err != nil {
 		return feedbackResult{}, nil, err
 	}
-	for _, source := range originalSources {
-		visible, err := service.currentSource(ctx, access, snapshot.SpaceID, source)
-		if err != nil {
-			return feedbackResult{}, nil, err
-		}
-		if !visible {
-			return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "诊断期间原回答所用资料发生变化，请核对当前发布版本。", nil, nil), nil
-		}
-	}
-	for _, source := range sources {
-		visible, err := service.currentSource(ctx, access, snapshot.SpaceID, source)
-		if err != nil {
-			return feedbackResult{}, nil, err
-		}
-		if !visible {
-			return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "诊断期间资料访问范围发生变化，请核对当前发布版本。", nil, nil), nil
-		}
+	if visible, err := service.feedbackSourcesVisible(ctx, access, snapshot.SpaceID, originalSources, sources); err != nil {
+		return feedbackResult{}, nil, err
+	} else if !visible {
+		return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "诊断期间资料访问范围发生变化，请核对当前发布版本。", nil, nil), nil
 	}
 	if decision.Disposition == "needs_review" {
 		summary := "当前资料无法确认回答，请核查适用范围与权威来源。"
@@ -219,7 +196,7 @@ func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerep
 		}
 		return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, summary, evidence, sources), nil
 	}
-	correction := verifyFeedbackQuotes(decision, sources)
+	correction := verifyFeedbackQuotes(snapshot.Question, decision, sources)
 	if correction == nil || (decision.Disposition == "confirms" && original.RefusalReason != "") {
 		return feedbackResult{Status: "needs_review"}, feedbackRepairCase(item, "无法确认核查结论，请核对引文与原问题。", evidence, sources), nil
 	}
@@ -230,7 +207,7 @@ func (service *answerFeedbackAPI) inspect(ctx context.Context, item knowledgerep
 	return feedbackResult{Status: status, Correction: correction}, nil, nil
 }
 
-func (service *answerFeedbackAPI) collectFeedbackEvidence(ctx context.Context, request query.Request, access query.AccessContext, evidence []feedbackEvidence, sources map[string]feedbackSource) ([]feedbackEvidence, bool, error) {
+func (service *answerFeedbackAPI) collectFeedbackEvidence(ctx context.Context, request query.Request, originalQuestion string, access query.AccessContext, evidence []feedbackEvidence, sources map[string]feedbackSource) ([]feedbackEvidence, bool, error) {
 	response, err := service.queries.FeedbackEvidence(ctx, request, access)
 	if err != nil {
 		return nil, false, err
@@ -252,7 +229,7 @@ func (service *answerFeedbackAPI) collectFeedbackEvidence(ctx context.Context, r
 		}
 		source.Content = strings.TrimSpace(repairExcerpt(source.Content, 2500))
 		bound := feedbackSource{SourceContext: source, Version: source.DocumentVersionID, Generation: source.GenerationID}
-		if source.Content == "" || seen[key(bound)] {
+		if source.Content == "" || seen[key(bound)] || !matchesFeedbackQuestion(originalQuestion, source.Content) {
 			continue
 		}
 		visible, err := service.currentSource(ctx, access, request.KnowledgeSpaceID, bound)
@@ -270,9 +247,41 @@ func (service *answerFeedbackAPI) collectFeedbackEvidence(ctx context.Context, r
 }
 
 func (service *answerFeedbackAPI) currentSource(ctx context.Context, access query.AccessContext, space string, source feedbackSource) (bool, error) {
-	return service.repairs.releaseUsableByMember(ctx, access, space, publicationworkflow.Candidate{
+	if source.DocID == "" || source.Version == "" || source.Generation == "" {
+		return false, nil
+	}
+	doc, found, err := service.repairs.docs.Get(ctx, access.TenantID, source.DocID)
+	if err != nil || !found {
+		return false, err
+	}
+	if !repairDocumentVisible(doc, access.TenantID, space, access.Role) || doc.PublicationStatus != "published" ||
+		doc.DocStatus != "active" || doc.DeletionStatus != "active" {
+		return false, nil
+	}
+	visible, err := service.visibility.ResolveVisibility(ctx, access.TenantID, []indexmanifest.GenerationReference{{
 		DocumentID: source.DocID, DocumentVersionID: source.Version, GenerationID: source.Generation,
-	})
+	}})
+	if err != nil {
+		return false, err
+	}
+	if len(visible) != 1 {
+		return false, errors.New("feedback release visibility unavailable")
+	}
+	return visible[0], nil
+}
+
+func (service *answerFeedbackAPI) feedbackSourcesVisible(ctx context.Context, access query.AccessContext, space string, originals []feedbackSource, collected map[string]feedbackSource) (bool, error) {
+	sources := make([]feedbackSource, 0, len(originals)+len(collected))
+	sources = append(sources, originals...)
+	for _, source := range collected {
+		sources = append(sources, source)
+	}
+	for _, source := range sources {
+		if visible, err := service.currentSource(ctx, access, space, source); err != nil || !visible {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func (service *answerFeedbackAPI) diagnoseFeedback(ctx context.Context, item knowledgerepair.Feedback, original feedbackOriginal, evidence []feedbackEvidence, remainingSearches int) (feedbackDecision, error) {
@@ -286,7 +295,7 @@ func (service *answerFeedbackAPI) diagnoseFeedback(ctx context.Context, item kno
 	if err != nil {
 		return feedbackDecision{}, err
 	}
-	if len(input) > 64<<10 {
+	if len(input) > feedbackBodyLimit {
 		return feedbackDecision{Disposition: "needs_review"}, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, service.repairs.agentURL+"/v1/diagnose-feedback", bytes.NewReader(input))
@@ -303,9 +312,12 @@ func (service *answerFeedbackAPI) diagnoseFeedback(ctx context.Context, item kno
 	if resp.StatusCode != http.StatusOK {
 		return feedbackDecision{}, errors.New("feedback agent returned an unsuccessful status")
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, feedbackBodyLimit+1))
 	if err != nil {
 		return feedbackDecision{}, err
+	}
+	if len(body) > feedbackBodyLimit {
+		return feedbackDecision{}, errors.New("feedback agent response exceeds size limit")
 	}
 	var result feedbackDecision
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -328,7 +340,11 @@ func (service *answerFeedbackAPI) diagnoseFeedback(ctx context.Context, item kno
 	}
 }
 
-func verifyFeedbackQuotes(decision feedbackDecision, sources map[string]feedbackSource) *feedbackCorrection {
+func matchesFeedbackQuestion(question, text string) bool {
+	return retrieval.ExactEvidenceSufficient(question, []retrieval.Candidate{{Content: text}})
+}
+
+func verifyFeedbackQuotes(question string, decision feedbackDecision, sources map[string]feedbackSource) *feedbackCorrection {
 	if len(decision.Citations) == 0 || len(decision.Citations) > 5 {
 		return nil
 	}
@@ -336,8 +352,8 @@ func verifyFeedbackQuotes(decision feedbackDecision, sources map[string]feedback
 	citations := make([]feedbackSource, 0, len(decision.Citations))
 	for _, citation := range decision.Citations {
 		source, found := sources[citation.ID]
-		if !found || strings.TrimSpace(citation.Quote) == "" ||
-			!strings.Contains(source.Content, citation.Quote) || releasecenter.ContainsSensitiveData(citation.Quote) {
+		if !found || !completeFeedbackQuote(source.Content, citation.Quote) || releasecenter.ContainsSensitiveData(citation.Quote) ||
+			!matchesFeedbackQuestion(question, citation.Quote) {
 			return nil
 		}
 		source.Content = citation.Quote
@@ -345,6 +361,31 @@ func verifyFeedbackQuotes(decision feedbackDecision, sources map[string]feedback
 		quotes = append(quotes, citation.Quote)
 	}
 	return &feedbackCorrection{Answer: strings.Join(quotes, "\n\n"), Citations: citations}
+}
+
+func completeFeedbackQuote(source, quote string) bool {
+	if quote == "" || strings.TrimSpace(quote) != quote || strings.HasSuffix(quote, "…") {
+		return false
+	}
+	for offset := 0; offset < len(source); {
+		index := strings.Index(source[offset:], quote)
+		if index < 0 {
+			return false
+		}
+		start := offset + index
+		end := start + len(quote)
+		before := strings.TrimRightFunc(source[:start], unicode.IsSpace)
+		after := strings.TrimLeftFunc(source[end:], unicode.IsSpace)
+		previous, _ := utf8.DecodeLastRuneInString(before)
+		last, _ := utf8.DecodeLastRuneInString(quote)
+		if (before == "" || strings.ContainsRune("。！？!?", previous) || (previous == '.' && len(before) != start)) &&
+			(after == "" || strings.ContainsRune("。！？!?", last) || (last == '.' && len(after) != len(source[end:]))) {
+			return true
+		}
+		_, size := utf8.DecodeRuneInString(source[start:])
+		offset = start + size
+	}
+	return false
 }
 
 func feedbackRepairCase(item knowledgerepair.Feedback, summary string, evidence []feedbackEvidence, sources map[string]feedbackSource) *knowledgerepair.Case {

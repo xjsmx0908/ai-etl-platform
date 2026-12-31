@@ -69,7 +69,8 @@ def accept(api_url, report, fixture):
     request("GET", path, runner.foreign, expected=(404,))
     request("GET", path, member_token, expected=(403,))
     request("POST", "/internal/knowledge-repair/tool", body={"name": "probe"}, expected=(401,))
-    request("POST", path + "/close", runner.admin, {}, (409,))
+    request("POST", path + "/close", runner.admin, {}, (400,))
+    request("POST", path + "/close", runner.admin, {"verification_id": str(uuid.uuid4())}, (409,))
     agent_service = ["knowledge-repair-agent"]
     subprocess.run(["docker", "compose", "stop", *agent_service], check=True, timeout=30, stdout=subprocess.DEVNULL)
     try:
@@ -113,6 +114,8 @@ def accept(api_url, report, fixture):
         and citation["generation_id"] == pending["candidate"]["generation_id"]
         for citation in verification["citations"]
     ), "member citation differs from the approved version and generation")
+    request("POST", path + "/diagnose", runner.admin, {}, (409,))
+    require(request("GET", path, runner.admin)["verification"] == verification, "diagnosis changed a verified repair")
     runner.client.upload(runner.admin, doc_id, space, "Updated model A technical manual. ALPHAPUMPA amber fault: " + expected)
     runner.wait(lambda: runner.task_done(runner.admin, doc_id), "replacement ingestion")
 
@@ -126,13 +129,17 @@ def accept(api_url, report, fixture):
     replacement_id = replacement["request_id"]
     decision = request("POST", f"/v1/release-center/requests/{replacement_id}/decision", runner.reviewer, {"decision": "approved"})
     require(decision["request"]["state"] == "published", "replacement did not publish")
-    request("POST", path + "/close", runner.admin, {}, (409,))
+    request("POST", path + "/close", runner.admin, {"verification_id": verification["id"]}, (409,))
     request("POST", path + "/verify", runner.admin, verify_body, (409,))
-    reverified = request("POST", path + "/verify", runner.admin, {**verify_body, "release_request_id": replacement_id})
+    replacement_body = {**verify_body, "release_request_id": replacement_id}
+    previous = request("POST", path + "/verify", runner.admin, replacement_body)
+    reverified = request("POST", path + "/verify", runner.admin, replacement_body)
     require(reverified["status"] == "verified" and expected.lower() in reverified["verification"]["answer"].lower(), "replacement did not pass member verification")
-    closed = request("POST", path + "/close", runner.admin, {})
+    request("POST", path + "/close", runner.admin, {"verification_id": previous["verification"]["id"]}, (409,))
+    close_body = {"verification_id": reverified["verification"]["id"]}
+    closed = request("POST", path + "/close", runner.admin, close_body)
     require(closed["status"] == "closed", "admin confirmation did not close the case")
-    require(request("POST", path + "/close", runner.admin, {})["status"] == "closed", "close retry is not idempotent")
+    require(request("POST", path + "/close", runner.admin, close_body)["status"] == "closed", "close retry is not idempotent")
     result = {
         "case_id": case["id"], "space_id": space, "diagnose_seconds": diagnose_seconds,
         "disposition": diagnosis["disposition"], "tools": [call["name"] for call in diagnosis["tool_calls"]],
@@ -140,6 +147,7 @@ def accept(api_url, report, fixture):
         "exact_member_citation": True, "approval_gate": True, "cross_tenant_isolation": True,
         "member_without_access_denied": True, "unauthenticated_callback_denied": True,
         "agent_failure_retryable": True, "superseded_verification_rejected": True,
+        "verified_diagnosis_rejected": True, "stale_confirmation_for_same_release_rejected": True,
     }
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

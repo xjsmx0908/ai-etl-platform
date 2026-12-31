@@ -1,6 +1,8 @@
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event
 
 import httpx
 import pytest
@@ -55,6 +57,10 @@ def _completion(decision):
     return httpx.Response(
         200, json={"choices": [{"message": {"content": json.dumps(decision)}, "finish_reason": "stop"}]}
     )
+
+
+def _feedback_completion(decision):
+    return _completion({"missing_requirements": [], **decision})
 
 
 @pytest.mark.parametrize("candidate_found", [True, False])
@@ -142,10 +148,11 @@ def test_agent_can_retry_registry_search_with_exact_model_identifier():
 
 
 @pytest.mark.parametrize(
-    "changed, cited_doc, status_code",
-    [(True, "guide-a", 200), (False, "guide-a", 502), (True, "guide-b", 502)],
+    "changed, cited_doc, expected_error",
+    [(True, "guide-a", ""), (False, "guide-a", "stale_reference_unconfirmed"),
+     (True, "guide-b", "invalid_tool_evidence")],
 )
-def test_stale_reference_requires_mismatching_release_pair_for_same_document(changed, cited_doc, status_code):
+def test_stale_reference_requires_mismatching_release_pair_for_same_document(changed, cited_doc, expected_error):
     script = iter([
         _tool("probe"),
         _tool("document", document_id=cited_doc),
@@ -159,8 +166,9 @@ def test_stale_reference_requires_mismatching_release_pair_for_same_document(cha
         if tool["name"] == "probe":
             return httpx.Response(200, json={
                 "evidence_id": "probe-id",
-                "data": {"citations": [{
+                "data": {"answer": "请先记录故障代码。", "citations": [{
                     "doc_id": cited_doc, "document_version_id": "version-1", "generation_id": "generation-1",
+                    "content": "发生告警时应先记录故障代码。",
                 }]},
             })
         return httpx.Response(200, json={
@@ -174,9 +182,127 @@ def test_stale_reference_requires_mismatching_release_pair_for_same_document(cha
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
-    assert response.status_code == status_code
+    assert response.status_code == (502 if expected_error else 200)
+    if expected_error:
+        assert response.json() == {"detail": expected_error}
+
+
+@pytest.mark.parametrize(
+    "disposition, probe_document, refusal, search_supports, status_code",
+    [
+        ("no_issue", "guide-a", "", False, 200),
+        ("no_issue", "guide-b", "", True, 502),
+        ("no_issue", "guide-a", "insufficient_support", False, 502),
+        ("knowledge_gap", "guide-b", "", True, 200),
+        ("knowledge_gap", "guide-b", "", False, 502),
+        ("knowledge_gap", None, "no_evidence", True, 200),
+        ("knowledge_gap", None, "", True, 502),
+    ],
+)
+def test_answer_diagnosis_requires_supporting_published_text(
+    disposition, probe_document, refusal, search_supports, status_code
+):
+    citation = {
+        "doc_id": "guide-a", "content": "按 A 型号的作业指导书处理。",
+        "document_version_id": "version-1", "generation_id": "generation-1",
+    }
+    decisions = iter([
+        _tool("search", query="A 型号"),
+        _tool("document", document_id="guide-a"),
+        _tool("probe"),
+        _finish(disposition, ["document-id", "probe-id", "search-id"]),
+    ])
+    evidence = {
+        "search": {"hits": [citation] if search_supports else [], "registry_matches": [{"doc_id": "guide-a"}]},
+        "document": {
+            "doc_id": "guide-a", "publication_status": "published", "doc_status": "active",
+            "published_version_id": "version-1", "published_generation_id": "generation-1",
+        },
+        "probe": {
+            "answer": "请根据设备型号处理。" if probe_document else "",
+            "refusal_reason": refusal,
+            "citations": [{**citation, "doc_id": probe_document}] if probe_document else [],
+        },
+    }
+
+    def upstream(request):
+        if request.url.host == "model.test":
+            return _completion(next(decisions))
+        tool_name = json.loads(request.content)["name"]
+        return httpx.Response(200, json={"evidence_id": f"{tool_name}-id", "data": evidence[tool_name]})
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
+
+    assert response.status_code == status_code, response.text
     if status_code == 502:
-        assert response.json() == {"detail": "stale_reference_unconfirmed"}
+        assert response.json() == {"detail": "insufficient_evidence"}
+
+
+@pytest.mark.parametrize("second_citation_is_current", [True, False])
+def test_no_issue_requires_checking_every_cited_release(second_citation_is_current):
+    cited_ids = ["probe-id", "guide-a-id"]
+    if second_citation_is_current:
+        cited_ids.append("guide-b-id")
+    decisions = iter([
+        _tool("probe"),
+        _tool("document", document_id="guide-a"),
+        _tool("document", document_id="guide-b"),
+        _finish("no_issue", cited_ids),
+    ])
+    guide_a = {
+        "doc_id": "guide-a", "content": "先记录告警代码。",
+        "document_version_id": "version-1", "generation_id": "generation-1",
+    }
+    guide_b = {**guide_a, "doc_id": "guide-b", "content": "随后通知维护人员。"}
+
+    def upstream(request):
+        if request.url.host == "model.test":
+            return _completion(next(decisions))
+        tool = json.loads(request.content)
+        if tool["name"] == "probe":
+            return httpx.Response(200, json={
+                "evidence_id": "probe-id",
+                "data": {"answer": "先记录告警代码，随后通知维护人员。", "citations": [guide_a, guide_b]},
+            })
+        doc_id = tool["document_id"]
+        version_id = "version-2" if doc_id == "guide-b" and not second_citation_is_current else "version-1"
+        return httpx.Response(200, json={
+            "evidence_id": f"{doc_id}-id",
+            "data": {
+                "doc_id": doc_id, "publication_status": "published", "doc_status": "active",
+                "published_generation_id": "generation-1",
+                "published_version_id": version_id,
+            },
+        })
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
+    assert response.status_code == (200 if second_citation_is_current else 502), response.text
+    if not second_citation_is_current:
+        assert response.json() == {"detail": "insufficient_evidence"}
+
+
+@pytest.mark.parametrize("data", [
+    None, [], {}, {"hits": {}, "registry_matches": []}, {"hits": [], "registry_matches": ["not-a-document"]},
+])
+def test_malformed_search_does_not_count_as_missing_source_evidence(data):
+    model_calls = 0
+
+    def upstream(request):
+        nonlocal model_calls
+        if request.url.host == "model.test":
+            model_calls += 1
+            if model_calls == 1:
+                return _completion(_tool("search", query="A 型号"))
+            return _completion(_finish("missing_authoritative_source", ["search-id"]))
+        return httpx.Response(200, json={"evidence_id": "search-id", "data": data})
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
+    assert response.status_code == 502, response.text
+    assert response.json() == {"detail": "invalid_tool_evidence"}
+    assert model_calls == 1
 
 
 @pytest.mark.parametrize(
@@ -198,7 +324,9 @@ def test_graph_rejects_invalid_model_actions(decisions, error):
         if request.url.host == "model.test":
             return _completion(next(script))
         callbacks.append(request)
-        return httpx.Response(200, json={"evidence_id": f"evidence-{len(callbacks)}", "data": {}})
+        tool_name = json.loads(request.content)["name"]
+        data = {"hits": [], "registry_matches": []} if tool_name == "search" else {"answer": "", "citations": []}
+        return httpx.Response(200, json={"evidence_id": f"evidence-{len(callbacks)}", "data": data})
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
@@ -244,7 +372,7 @@ def test_feedback_diagnosis_uses_verified_quotes(disposition):
         assert json.loads(body["messages"][-1]["content"]) == {**FEEDBACK_CASE, "remaining_searches": 0}
         assert body["response_format"] == {"type": "json_object"}
         requests.append(request)
-        return _completion(result)
+        return _feedback_completion(result)
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
@@ -269,12 +397,75 @@ def test_feedback_diagnosis_uses_verified_quotes(disposition):
 )
 def test_feedback_rejects_unsupported_conclusions(citations, reason):
     def upstream(_request):
-        return _completion({"disposition": "corrects", "summary": "核对型号。", "citations": citations})
+        return _feedback_completion({"disposition": "corrects", "summary": "核对型号。", "citations": citations})
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
     assert response.status_code == 502
     assert response.json() == {"detail": reason}
+
+
+@pytest.mark.parametrize("with_unrelated_quote", [False, True])
+def test_feedback_does_not_publish_unchanged_answer_as_a_correction(with_unrelated_quote):
+    quote = "A 型号发生告警时，应先记录故障代码。"
+    case = {**FEEDBACK_CASE, "original_answer": quote}
+    citations = [{"evidence_id": "chunk-1", "quote": quote}]
+    if with_unrelated_quote:
+        other_model = "B 型号发生告警时，应先报告技术负责人。"
+        case["evidence"] = [*case["evidence"], {"evidence_id": "chunk-2", "text": other_model}]
+        citations.append({"evidence_id": "chunk-2", "quote": other_model})
+
+    def upstream(_request):
+        return _feedback_completion({
+            "disposition": "corrects",
+            "summary": "原回答中的型号错误。",
+            "citations": citations,
+        })
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
+    assert response.status_code == 200, response.text
+    assert response.json()["disposition"] == "needs_review"
+    assert response.json()["corrected_answer"] == ""
+
+
+@pytest.mark.parametrize("disposition", ["confirms", "corrects"])
+def test_feedback_sends_incomplete_coverage_to_review(disposition):
+    request = {
+        **FEEDBACK_CASE,
+        "question": "A 型号的告警怎么处理，需要联系谁？",
+    }
+    citations = [{"evidence_id": "chunk-1", "quote": "A 型号发生告警时，应先记录故障代码。"}]
+
+    def upstream(_request):
+        return _completion({
+            "disposition": disposition,
+            "summary": "核对 A 型号告警条款。",
+            "citations": citations,
+            "missing_requirements": ["需要联系谁"],
+        })
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=request, headers=AUTH)
+    assert response.status_code == 200, response.text
+    assert response.json()["disposition"] == "needs_review"
+    assert response.json()["citations"] == citations
+    assert response.json()["corrected_answer"] == ""
+    assert "missing_requirements" not in response.json()
+
+
+def test_feedback_rejects_model_output_without_coverage():
+    def upstream(_request):
+        return _completion({
+            "disposition": "corrects",
+            "summary": "核对 A 型号告警条款。",
+            "citations": [{"evidence_id": "chunk-1", "quote": "A 型号发生告警时，应先记录故障代码。"}],
+        })
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "invalid_model_output"}
 
 
 def test_feedback_without_evidence_goes_to_review_without_a_model_call():
@@ -305,7 +496,7 @@ def test_feedback_can_request_a_follow_up_even_without_evidence():
     def upstream(request):
         messages = json.loads(request.content)["messages"]
         assert json.loads(messages[-1]["content"]) == case
-        return _completion(decision)
+        return _feedback_completion(decision)
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
@@ -326,7 +517,7 @@ def test_feedback_can_request_a_follow_up_even_without_evidence():
 )
 def test_feedback_rejects_invalid_follow_up(budget, overrides, reason):
     def upstream(_request):
-        return _completion({
+        return _feedback_completion({
             "disposition": "needs_review",
             "summary": "补查 A 型号告警条款。",
             "citations": [],
@@ -343,11 +534,12 @@ def test_feedback_rejects_invalid_follow_up(budget, overrides, reason):
 
 def test_feedback_final_review_can_use_ten_evidence_items():
     evidence = [
-        {"evidence_id": f"chunk-{index}", "text": "本段对应其他型号。"} for index in range(9)
+        {"evidence_id": f"chunk-{index}", "text": "本段对应其他型号。" * 300} for index in range(9)
     ]
     quote = "A 型号发生告警时，应先记录故障代码。"
     evidence.append({"evidence_id": "chunk-9", "text": quote})
     case = {**FEEDBACK_CASE, "remaining_searches": 0, "evidence": evidence}
+    assert len(json.dumps(case, ensure_ascii=False).encode()) > 64 * 1024
     decision = {
         "disposition": "corrects",
         "summary": "核对 A 型号告警条款。",
@@ -357,7 +549,7 @@ def test_feedback_final_review_can_use_ten_evidence_items():
     def upstream(request):
         messages = json.loads(request.content)["messages"]
         assert json.loads(messages[-1]["content"]) == case
-        return _completion(decision)
+        return _feedback_completion(decision)
 
     with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose-feedback", json=case, headers=AUTH)
@@ -395,16 +587,64 @@ def test_feedback_input_is_authenticated_and_bounded():
 
 
 def test_deadline_covers_model_and_graph(caplog):
+    attempts = 0
+
     async def upstream(_request):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            return _feedback_completion({"disposition": "needs_review", "summary": "请人工复核。", "citations": []})
         await asyncio.sleep(1)
         pytest.fail("Deadline failed to cancel the model request")
 
-    settings = replace(SETTINGS, timeout_seconds=0.05)
+    settings = replace(SETTINGS, timeout_seconds=0.05, max_concurrent_runs=1)
     with TestClient(create_app(settings, httpx.MockTransport(upstream))) as client:
         response = client.post("/v1/diagnose", json=CASE, headers=AUTH)
+        next_response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
     assert response.status_code == 504
     assert response.json() == {"detail": "diagnosis_timeout"}
     assert "diagnosis_timeout" in caplog.text
+    assert next_response.status_code == 200, next_response.text
+
+
+def test_diagnosis_endpoints_share_concurrency_slots():
+    model_started = Event()
+    release_model = Event()
+
+    async def upstream(request):
+        model_input = json.loads(json.loads(request.content)["messages"][-1]["content"])
+        if "remaining_tool_calls" in model_input:
+            model_started.set()
+            assert await asyncio.to_thread(release_model.wait, 5)
+            return _completion(_finish("inconclusive", []))
+        return _feedback_completion({"disposition": "needs_review", "summary": "请人工复核。", "citations": []})
+
+    settings = replace(SETTINGS, max_concurrent_runs=1)
+    with TestClient(create_app(settings, httpx.MockTransport(upstream))) as client, ThreadPoolExecutor(1) as pool:
+        running = pool.submit(client.post, "/v1/diagnose", json=CASE, headers=AUTH)
+        try:
+            assert model_started.wait(5)
+            busy = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
+            assert busy.status_code == 503
+            assert busy.headers["Retry-After"] == "5"
+            assert busy.json() == {"detail": "diagnosis_busy"}
+        finally:
+            release_model.set()
+        assert running.result(timeout=5).status_code == 200
+        assert client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH).status_code == 200
+
+
+def test_feedback_rejects_truncated_model_completion():
+    def upstream(_request):
+        response = _feedback_completion({"disposition": "needs_review", "summary": "请人工复核。", "citations": []})
+        completion = response.json()
+        completion["choices"][0]["finish_reason"] = "length"
+        return httpx.Response(200, json=completion)
+
+    with TestClient(create_app(SETTINGS, httpx.MockTransport(upstream))) as client:
+        response = client.post("/v1/diagnose-feedback", json=FEEDBACK_CASE, headers=AUTH)
+    assert response.status_code == 502
+    assert response.json() == {"detail": "invalid_model_output"}
 
 
 @pytest.mark.parametrize("failing_host", ["model.test", "query-api"])

@@ -10,7 +10,7 @@ import { Forbidden } from "@/components/ui/Forbidden";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
-import { apiClient } from "@/lib/apiClient";
+import { APIRequestError, apiClient } from "@/lib/apiClient";
 import { useAuth } from "@/lib/auth";
 import { spaceLabel } from "@/lib/docDisplay";
 import { localizeFetchError } from "@/lib/fetchErrors";
@@ -18,6 +18,15 @@ import type { KnowledgeRepair, KnowledgeSpace } from "@/lib/types";
 import { RepairDetail, STATUS_LABELS, textAreaClass } from "./RepairDetail";
 
 const SELECTION_KEY = "knowledge-repair-selected-id";
+
+function rememberSelection(id: string | null) {
+  try {
+    if (id) window.sessionStorage.setItem(SELECTION_KEY, id);
+    else window.sessionStorage.removeItem(SELECTION_KEY);
+  } catch {
+    return;
+  }
+}
 
 export default function KnowledgeRepairsPage() {
   const { isAdmin } = useAuth();
@@ -35,8 +44,9 @@ function RepairWorkspace() {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const selectedSpaceId = spaceId || spaces[0]?.id || "";
+  const visibleItems = current && !items.some((item) => item.id === current.id) ? [current, ...items] : items;
 
-  const load = useCallback(async (selectedId?: string) => {
+  const load = useCallback(async (selectedId?: string, signal?: AbortSignal) => {
     setLoading(true);
     setError("");
     try {
@@ -44,6 +54,7 @@ function RepairWorkspace() {
         apiClient.listKnowledgeSpaces(),
         apiClient.listKnowledgeRepairs(),
       ]);
+      if (signal?.aborted) return;
       const managed = spaceData.items.filter((space) => space.active && space.id !== "user-uploads");
       setSpaces(managed);
       setItems(cases);
@@ -55,23 +66,35 @@ function RepairWorkspace() {
           rememberedId = undefined;
         }
       }
-      const id = cases.find((item) => item.id === rememberedId)?.id ?? cases[0]?.id;
-      setCurrent(id ? await apiClient.getKnowledgeRepair(id) : null);
+      const id = rememberedId ?? cases[0]?.id;
+      let selected: KnowledgeRepair | null = null;
+      try {
+        if (id) selected = await apiClient.getKnowledgeRepair(id);
+      } catch (err) {
+        if (signal?.aborted) return;
+        if (!rememberedId || !(err instanceof APIRequestError) || (err.status !== 403 && err.status !== 404)) throw err;
+        setCurrent(null);
+        const availableCases = cases.filter((item) => item.id !== rememberedId);
+        setItems(availableCases);
+        rememberSelection(null);
+        const fallbackId = availableCases[0]?.id;
+        if (fallbackId) selected = await apiClient.getKnowledgeRepair(fallbackId);
+      }
+      if (!signal?.aborted) setCurrent(selected);
     } catch (err) {
-      setError(localizeFetchError((err as Error).message));
+      if (!signal?.aborted) setError(localizeFetchError((err as Error).message));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!current?.id) return;
-    try {
-      window.sessionStorage.setItem(SELECTION_KEY, current.id);
-    } catch {
-      return;
-    }
+    const controller = new AbortController();
+    void load(undefined, controller.signal);
+    return () => controller.abort();
+  }, [load]);
+  useEffect(() => {
+    if (current?.id) rememberSelection(current.id);
   }, [current?.id]);
 
   function showCase(item: KnowledgeRepair) {
@@ -123,9 +146,9 @@ function RepairWorkspace() {
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(280px,352px)_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card header="修复记录" padding="none">
-            {loading ? <Spinner /> : items.length ? (
+            {loading ? <Spinner /> : visibleItems.length ? (
               <ul className="max-h-[30rem] divide-y divide-slate-100 overflow-y-auto">
-                {items.map((item) => (
+                {visibleItems.map((item) => (
                   <li key={item.id}>
                     <button
                       type="button"

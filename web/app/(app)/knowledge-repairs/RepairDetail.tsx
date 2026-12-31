@@ -47,9 +47,10 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
   onUpdate: (item: KnowledgeRepair) => void;
 }) {
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const [confirmationID, setConfirmationID] = useState("");
   const [repeatVerification, setRepeatVerification] = useState(false);
   const { status, diagnosis, verification } = item;
+  const verificationID = verification?.id || verification?.verified_at || "";
   const fromFeedback = item.evidence?.some((evidence) => evidence.name === "feedback");
   const canDiagnose = ["open", "diagnosis_failed", "diagnosed", "verification_failed"].includes(status);
   const canVerify = ["diagnosed", "verification_failed", "verified"].includes(status);
@@ -59,11 +60,11 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
     setError("");
     try {
       onUpdate(await apiClient.updateKnowledgeRepair(item.id, action, params));
-      setConfirm(false);
+      setConfirmationID("");
       setRepeatVerification(false);
     } catch (err) {
       setError(localizeFetchError((err as Error).message));
-      setConfirm(false);
+      setConfirmationID("");
     } finally {
       setBusy("");
     }
@@ -79,6 +80,7 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
           </div>
           <Badge tone={status === "closed" ? "success" : "info"}>{STATUS_LABELS[status]}</Badge>
         </div>
+        {item.applicable_scope && <p className="break-words text-sm text-slate-600"><strong className="font-medium">原问答适用范围 </strong>{item.applicable_scope}</p>}
         {item.expected_answer && <p className="whitespace-pre-wrap break-words text-sm text-slate-600"><strong className="font-medium">预期答复 </strong>{item.expected_answer}</p>}
         {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
         {item.error && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{item.error}</p>}
@@ -124,18 +126,18 @@ export function RepairDetail({ item, spaceName, busy, setBusy, onUpdate }: {
           <div className="space-y-3 border-t border-slate-100 pt-4">
             <p className="text-sm text-slate-600">请逐条对照预期答复与引用，确认复验结果后关闭修复单。</p>
             <div className="flex flex-wrap gap-2">
-              <Button disabled={!!busy} onClick={() => setConfirm(true)}>确认答复并关闭</Button>
+              <Button disabled={!!busy || !verificationID} onClick={() => setConfirmationID(verificationID)}>确认答复并关闭</Button>
               {!repeatVerification && <Button variant="secondary" disabled={!!busy} onClick={() => setRepeatVerification(true)}>重新复验</Button>}
             </div>
             <ConfirmDialog
-              open={confirm}
+              open={!!confirmationID}
               tone="primary"
               loading={busy === "close"}
               title="确认关闭修复单"
               message="提交关闭即确认复验答复与预期一致，且引用支持答复。"
               confirmLabel="关闭修复单"
-              onConfirm={() => void run("close")}
-              onCancel={() => setConfirm(false)}
+              onConfirm={() => void run("close", { verification_id: confirmationID })}
+              onCancel={() => setConfirmationID("")}
             />
           </div>
         )}

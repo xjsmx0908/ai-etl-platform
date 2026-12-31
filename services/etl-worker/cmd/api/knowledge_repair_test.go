@@ -74,7 +74,7 @@ type repairTestQuery struct {
 func (q *repairTestQuery) Ask(_ context.Context, request query.Request, access query.AccessContext) (query.Response, error) {
 	q.t.Helper()
 	q.calls++
-	if request.KnowledgeSpaceID != "managed" || request.Question != "Original question?" ||
+	if request.KnowledgeSpaceID != "managed" || request.Question != "Original question?" || request.ApplicableScope != "factory" ||
 		access != (query.AccessContext{TenantID: "tenant-a", UserID: "admin-1", Role: "admin"}) {
 		q.t.Fatalf("unexpected probe request %+v and access %+v", request, access)
 	}
@@ -88,7 +88,7 @@ func TestRepairToolUsesOnlyBoundProbeAndRejectsExpiredToken(t *testing.T) {
 	queryService := &repairTestQuery{t: t}
 	service := &knowledgeRepairAPI{queries: queryService, runs: map[string]*repairRun{
 		token: {ctx: ctx, actor: auth.Principal{TenantID: "tenant-a", SubjectID: "admin-1", Role: "admin"},
-			spaceID: "managed", question: "Original question?"},
+			spaceID: "managed", question: "Original question?", applicableScope: "factory"},
 	}}
 	call := func(credential, body string, want int) {
 		t.Helper()

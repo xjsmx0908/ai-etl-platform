@@ -17,6 +17,7 @@ import (
 	"ai-etl-pipeline/internal/knowledgerepair"
 	"ai-etl-pipeline/internal/query"
 	"ai-etl-pipeline/internal/releasecenter"
+	"ai-etl-pipeline/internal/retrieval"
 	"github.com/google/uuid"
 )
 
@@ -39,10 +40,11 @@ type feedbackQueries interface {
 }
 
 type answerFeedbackAPI struct {
-	store   feedbackStore
-	queries feedbackQueries
-	repairs *knowledgeRepairAPI
-	wake    chan struct{}
+	store      feedbackStore
+	queries    feedbackQueries
+	repairs    *knowledgeRepairAPI
+	visibility retrieval.VisibilityResolver
+	wake       chan struct{}
 }
 
 type feedbackAccess struct {
@@ -72,9 +74,9 @@ type feedbackResult struct {
 	ReviewQueued bool                `json:"review_queued,omitempty"`
 }
 
-func registerAnswerFeedback(ctx context.Context, routes *http.ServeMux, pool *db.Pool, queries *query.Service, repairs *knowledgeRepairAPI) {
+func registerAnswerFeedback(ctx context.Context, routes *http.ServeMux, pool *db.Pool, queries *query.Service, repairs *knowledgeRepairAPI, visibility retrieval.VisibilityResolver) {
 	service := &answerFeedbackAPI{
-		store: knowledgerepair.NewFeedbackStore(pool), queries: queries, repairs: repairs, wake: make(chan struct{}, 1),
+		store: knowledgerepair.NewFeedbackStore(pool), queries: queries, repairs: repairs, visibility: visibility, wake: make(chan struct{}, 1),
 	}
 	go service.purgeExpired(ctx)
 	if !config.EnvBool("QA_FEEDBACK_ENABLED", false) {
@@ -246,6 +248,17 @@ func (s *answerFeedbackAPI) visibleResult(ctx context.Context, item knowledgerep
 			return feedbackResult{Status: "resolved"}, nil
 		}
 		result.ReviewQueued = true
+	}
+	if result.Status == "confirmed" {
+		var originals []feedbackSource
+		if err := json.Unmarshal(item.Snapshot.Citations, &originals); err != nil {
+			return feedbackResult{}, err
+		}
+		if visible, err := s.feedbackSourcesVisible(ctx, access, item.Snapshot.SpaceID, originals, nil); err != nil {
+			return feedbackResult{}, err
+		} else if !visible {
+			return feedbackResult{Status: "needs_review"}, nil
+		}
 	}
 	if result.Correction != nil {
 		for _, source := range result.Correction.Citations {

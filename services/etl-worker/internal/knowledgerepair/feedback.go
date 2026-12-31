@@ -80,6 +80,12 @@ const feedbackColumns = snapshotColumns + `, f.comment, f.status, f.result,
 	COALESCE(f.repair_id::text,''), COALESCE(f.run_id::text,''), f.attempts,
 	f.feedback_created_at, f.updated_at`
 
+const lockFeedbackRun = `WITH locked AS MATERIALIZED (
+	SELECT tenant_id, answer_id, run_until, expires_at FROM knowledge_repair_feedback
+	WHERE tenant_id=$1 AND subject=$2 AND answer_id=$3 AND run_id=$4 AND status='running'
+	FOR UPDATE
+)`
+
 func scanFeedback(row pgx.Row) (Feedback, error) {
 	var item Feedback
 	snapshot := &item.Snapshot
@@ -162,10 +168,12 @@ func (store *FeedbackStore) Retry(ctx context.Context, item Feedback, maxAttempt
 	if maxAttempts < 1 {
 		return ErrInvalidFeedback
 	}
-	tag, err := store.pool.Exec(ctx, `UPDATE knowledge_repair_feedback
-		SET status='pending', ready_at=now()+interval '5 seconds', run_id=NULL, run_until=NULL, updated_at=now()
-		WHERE tenant_id=$1 AND subject=$2 AND answer_id=$3 AND run_id=$4 AND status='running'
-		AND run_until>now() AND expires_at>now() AND attempts<$5`,
+	tag, err := store.pool.Exec(ctx, lockFeedbackRun+`
+		UPDATE knowledge_repair_feedback f
+		SET status='pending', ready_at=clock_timestamp()+interval '5 seconds', run_id=NULL, run_until=NULL,
+			updated_at=clock_timestamp()
+		FROM locked WHERE (f.tenant_id,f.answer_id)=(locked.tenant_id,locked.answer_id)
+		AND locked.run_until>clock_timestamp() AND locked.expires_at>clock_timestamp() AND f.attempts<$5`,
 		item.Snapshot.TenantID, item.Snapshot.Subject, item.Snapshot.ID, item.RunID, maxAttempts)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrConflict
@@ -179,7 +187,7 @@ func (store *FeedbackStore) Complete(ctx context.Context, item Feedback, status 
 		return ErrInvalidFeedback
 	}
 	if repair == nil {
-		_, _, err := completeFeedback(ctx, store.pool, item, status, result, nil)
+		_, _, _, err := completeFeedback(ctx, store.pool, item, status, result, nil)
 		return err
 	}
 	if _, err := uuid.Parse(repair.ID); err != nil {
@@ -193,7 +201,7 @@ func (store *FeedbackStore) Complete(ctx context.Context, item Feedback, status 
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
-	spaceID, question, err := completeFeedback(ctx, tx, item, status, result, repair.ID)
+	spaceID, question, applicableScope, err := completeFeedback(ctx, tx, item, status, result, repair.ID)
 	if err != nil {
 		return err
 	}
@@ -201,25 +209,27 @@ func (store *FeedbackStore) Complete(ctx context.Context, item Feedback, status 
 		return ErrInvalidFeedback
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO knowledge_repairs
-		(tenant_id, id, space_id, question, expected_answer, status, diagnosis, evidence, error)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, item.Snapshot.TenantID, repair.ID, spaceID, question,
+		(tenant_id, id, space_id, question, applicable_scope, expected_answer, status, diagnosis, evidence, error)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, item.Snapshot.TenantID, repair.ID, spaceID, question, applicableScope,
 		repair.ExpectedAnswer, repair.Status, repair.Diagnosis, repair.Evidence, repair.Error); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-func completeFeedback(ctx context.Context, conn db.Querier, item Feedback, status FeedbackStatus, result json.RawMessage, repairID any) (string, string, error) {
-	var spaceID, question string
-	err := conn.QueryRow(ctx, `UPDATE knowledge_repair_feedback
-		SET status=$5, result=$6, repair_id=$7, run_id=NULL, run_until=NULL, updated_at=now()
-		WHERE tenant_id=$1 AND subject=$2 AND answer_id=$3 AND run_id=$4 AND status='running'
-		AND run_until>now() AND expires_at>now() RETURNING space_id, question`,
-		item.Snapshot.TenantID, item.Snapshot.Subject, item.Snapshot.ID, item.RunID, status, result, repairID).Scan(&spaceID, &question)
+func completeFeedback(ctx context.Context, conn db.Querier, item Feedback, status FeedbackStatus, result json.RawMessage, repairID any) (string, string, string, error) {
+	var spaceID, question, applicableScope string
+	err := conn.QueryRow(ctx, lockFeedbackRun+`
+		UPDATE knowledge_repair_feedback f
+		SET status=$5, result=$6, repair_id=$7, run_id=NULL, run_until=NULL, updated_at=clock_timestamp()
+		FROM locked WHERE (f.tenant_id,f.answer_id)=(locked.tenant_id,locked.answer_id)
+		AND locked.run_until>clock_timestamp() AND locked.expires_at>clock_timestamp()
+		RETURNING f.space_id, f.question, COALESCE(f.authorization_snapshot->>'applicable_scope','')`,
+		item.Snapshot.TenantID, item.Snapshot.Subject, item.Snapshot.ID, item.RunID, status, result, repairID).Scan(&spaceID, &question, &applicableScope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrConflict
 	}
-	return spaceID, question, err
+	return spaceID, question, applicableScope, err
 }
 
 func (store *FeedbackStore) PurgeExpired(ctx context.Context, limit int) (int64, error) {

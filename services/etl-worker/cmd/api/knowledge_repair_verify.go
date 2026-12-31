@@ -86,13 +86,14 @@ func (s *knowledgeRepairAPI) verify(w http.ResponseWriter, r *http.Request, acto
 	}
 	item.Status = "verification_failed"
 	item.Verification = nil
-	probe, err := s.runProbe(ctx, item.Question, item.SpaceID, access)
+	probe, err := s.runProbe(ctx, item.Question, item.SpaceID, item.ApplicableScope, access)
 	if err != nil {
 		item.Error = "Member query failed. Retry verification."
 		s.finish(w, actor, item, runID, "verify")
 		return
 	}
 	item.Verification = &knowledgerepair.Verification{
+		ID:               runID,
 		ReleaseRequestID: request.ID, Username: input.Username, DocumentID: request.Candidate.DocumentID,
 		DocumentVersionID: request.Candidate.DocumentVersionID, GenerationID: request.Candidate.GenerationID,
 		Probe: probe, VerifiedAt: time.Now().UTC(),

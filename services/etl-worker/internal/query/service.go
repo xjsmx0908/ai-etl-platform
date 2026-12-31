@@ -698,7 +698,7 @@ func (s *Service) ask(ctx context.Context, req Request, access AccessContext, st
 	// retrieval-count histogram down with values that were never measured.
 	retrieved := -1
 	defer func() {
-		if s.queryObserver == nil {
+		if s.queryObserver == nil || stream.evidenceOnly {
 			return
 		}
 		stage, isFailure := queryFailureStage(err)

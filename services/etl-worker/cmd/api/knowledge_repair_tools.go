@@ -21,14 +21,15 @@ import (
 var errRepairDocumentNotFound = errors.New("document not found")
 
 type repairRun struct {
-	ctx      context.Context
-	actor    auth.Principal
-	spaceID  string
-	question string
-	mu       sync.Mutex
-	attempts int
-	probed   bool
-	evidence []knowledgerepair.Evidence
+	ctx             context.Context
+	actor           auth.Principal
+	spaceID         string
+	question        string
+	applicableScope string
+	mu              sync.Mutex
+	attempts        int
+	probed          bool
+	evidence        []knowledgerepair.Evidence
 }
 
 func (r *repairRun) snapshot() []knowledgerepair.Evidence {
@@ -108,7 +109,7 @@ func (s *knowledgeRepairAPI) handleTool(w http.ResponseWriter, r *http.Request) 
 		data, err = s.repairDocument(ctx, run, input.DocumentID)
 	case "probe":
 		run.probed = true
-		data, err = s.runProbe(ctx, run.question, run.spaceID, query.AccessContext{
+		data, err = s.runProbe(ctx, run.question, run.spaceID, run.applicableScope, query.AccessContext{
 			TenantID: run.actor.TenantID, UserID: run.actor.SubjectID, Role: run.actor.Role,
 		})
 	}
@@ -163,7 +164,7 @@ func repairDocumentVisible(doc docstore.Document, tenant, space, role string) bo
 func (s *knowledgeRepairAPI) repairSearch(ctx context.Context, run *repairRun, question string) (any, error) {
 	hits, err := s.searcher.Search(ctx, retrieval.SearchRequest{
 		Question: question, Limit: 8, TenantID: run.actor.TenantID, KnowledgeBaseID: run.spaceID,
-		AllowedPermissions: query.AllowedPermissionsForRole(run.actor.Role),
+		ApplicableScope: strings.TrimSpace(run.applicableScope), AllowedPermissions: query.AllowedPermissionsForRole(run.actor.Role),
 	})
 	if err != nil {
 		return nil, err
@@ -260,8 +261,8 @@ func (s *knowledgeRepairAPI) repairDocument(ctx context.Context, run *repairRun,
 	return evidence, nil
 }
 
-func (s *knowledgeRepairAPI) runProbe(ctx context.Context, question, spaceID string, access query.AccessContext) (knowledgerepair.Probe, error) {
-	response, err := s.queries.Ask(ctx, query.Request{Question: question, KnowledgeSpaceID: spaceID}, access)
+func (s *knowledgeRepairAPI) runProbe(ctx context.Context, question, spaceID, applicableScope string, access query.AccessContext) (knowledgerepair.Probe, error) {
+	response, err := s.queries.Ask(ctx, query.Request{Question: question, KnowledgeSpaceID: spaceID, ApplicableScope: applicableScope}, access)
 	if err != nil {
 		return knowledgerepair.Probe{}, err
 	}

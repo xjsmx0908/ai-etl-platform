@@ -170,7 +170,16 @@ export default function QaPage() {
     setActiveStage("preparing");
     setCompletedStages([]);
     setError("");
-    let failed = false;
+    const fail = (message: string) => {
+      if (controller.signal.aborted) return;
+      setAnswer("");
+      setCitations([]);
+      setMeta({});
+      setStatus("error");
+      setActiveStage("failed");
+      setPhase("处理失败");
+      setError(message);
+    };
     try {
       await apiClient.querySSE(
         q,
@@ -195,26 +204,13 @@ export default function QaPage() {
             setCompletedStages(QUERY_STEPS.map((step) => step.key));
             setPhase("回答已完成");
           },
-          onError: (msg) => {
-            failed = true;
-            setStatus("error");
-            setError(msg);
-          },
+          onError: fail,
         },
         controller.signal,
         { knowledge_space_id: knowledgeSpace || undefined, track_feedback: true }
       );
-      if (failed) return;
-      setStatus("done");
-      setActiveStage("completed");
-      setCompletedStages(QUERY_STEPS.map((step) => step.key));
-      setPhase("回答已完成");
     } catch (e: unknown) {
-      if ((e as Error).name === "AbortError") return;
-      setStatus("error");
-      setActiveStage("failed");
-      setPhase("处理失败");
-      setError((e as Error).message || "未知错误");
+      fail(e instanceof Error && e.message ? e.message : "未知错误");
     }
   }, [knowledgeSpace]);
 

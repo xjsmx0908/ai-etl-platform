@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { APIRequestError, apiClient } from "@/lib/apiClient";
+import { isTransientFetchError } from "@/lib/fetchErrors";
 import type { AnswerFeedback as Feedback, AnswerFeedbackStatus } from "@/lib/types";
 import { AnswerCitations } from "./AnswerCitations";
 
@@ -18,6 +19,7 @@ const STATUS_TEXT: Record<AnswerFeedbackStatus, string> = {
 };
 
 const POLL_INTERVAL_MS = 3000;
+const MAX_POLL_RETRIES = 3;
 
 function isPollingStatus(status: AnswerFeedbackStatus) {
   return status === "queued" || status === "running";
@@ -25,6 +27,13 @@ function isPollingStatus(status: AnswerFeedbackStatus) {
 
 function feedbackUnavailable(error: unknown) {
   return error instanceof APIRequestError && (error.status === 403 || error.status === 404);
+}
+
+function canRetryProgress(error: unknown) {
+  if (error instanceof APIRequestError) {
+    return error.status === 408 || error.status === 429 || error.status >= 500;
+  }
+  return error instanceof Error && isTransientFetchError(error.message);
 }
 
 export function AnswerFeedback({ id }: { id: string }) {
@@ -90,26 +99,32 @@ export function LinkedAnswerFeedback({ activeId }: { activeId?: string }) {
 function FeedbackProgress({ id, initialFeedback }: { id: string; initialFeedback?: Feedback }) {
   const [feedback, setFeedback] = useState(initialFeedback);
   const [refresh, setRefresh] = useState(0);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ message: string; retryable: boolean }>();
 
   useEffect(() => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
 
     async function load() {
       try {
         const result = await apiClient.getAnswerFeedback(id, controller.signal);
         if (controller.signal.aborted) return;
         setFeedback(result);
-        setError("");
+        setError(undefined);
+        retries = 0;
         if (isPollingStatus(result.status)) timer = setTimeout(load, POLL_INTERVAL_MS);
       } catch (error) {
         if (controller.signal.aborted) return;
         if (feedbackUnavailable(error)) {
           setFeedback(undefined);
-          setError("这条反馈不存在、已过期或你无权查看。");
+          setError({ message: "这条反馈不存在、已过期或你无权查看。", retryable: false });
+        } else if (canRetryProgress(error) && retries < MAX_POLL_RETRIES) {
+          timer = setTimeout(load, POLL_INTERVAL_MS * 2 ** retries);
+          retries += 1;
+          setError({ message: "暂时无法获取最新进度，正在重试。", retryable: true });
         } else {
-          setError("暂时无法获取最新进度，请重试。");
+          setError({ message: "暂时无法获取最新进度，请重试。", retryable: true });
         }
       }
     }
@@ -132,7 +147,7 @@ function FeedbackProgress({ id, initialFeedback }: { id: string; initialFeedback
   return (
     <div className="space-y-3">
       {(!error || feedback) && <p role="status" className="text-sm text-slate-700">{statusText}</p>}
-      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-700">{error.message}</p>}
       {correction && (
         <div className="space-y-2 rounded-lg bg-blue-50/60 p-3">
           <h3 className="text-sm font-semibold text-slate-800">{feedback?.status === "corrected" ? "更正后的回答" : "核查依据"}</h3>
@@ -146,7 +161,7 @@ function FeedbackProgress({ id, initialFeedback }: { id: string; initialFeedback
             打开可保存的进度链接
           </Link>
         )}
-        {(error || awaitingReview) && (
+        {(error?.retryable || awaitingReview) && (
           <Button type="button" size="sm" variant="secondary" onClick={() => setRefresh((attempt) => attempt + 1)}>刷新进度</Button>
         )}
       </div>

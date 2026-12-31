@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("fs");
+const assert = require("node:assert/strict");
 const os = require("os");
 const path = require("path");
 const ts = require(path.resolve(__dirname, "../../web/node_modules/typescript"));
@@ -149,10 +150,46 @@ async function testErrorDoesNotWaitForEOF() {
   }
 }
 
+async function testUnexpectedEOFRejectsPartialAnswer() {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encodeEvents([{ event: "delta", data: { text: "partial answer" } }]));
+      controller.close();
+    },
+  });
+  const deltas = [];
+
+  await assert.rejects(
+    consumeQuerySSEStream(body, {
+      onDelta: (text) => deltas.push(text),
+      onDone: () => assert.fail("partial answer cannot be done"),
+    }),
+    /回答尚未完成/
+  );
+  assert.deepEqual(deltas, ["partial answer"]);
+}
+
+async function testMalformedDoneRejectsWithoutWaitingForEOF() {
+  for (const data of ["", "not-json", "null", "[]", "{}"]) {
+    const body = hangingStream(new TextEncoder().encode(`event: done\ndata: ${data}\n\n`));
+
+    await assert.rejects(
+      withTimeout(
+        consumeQuerySSEStream(body, { onDone: () => assert.fail("invalid done event") }),
+        500,
+        "malformed-done-without-eof"
+      ),
+      /回答尚未完成/
+    );
+  }
+}
+
 async function main() {
   await testDoneDoesNotWaitForEOF();
   await testReplaceAndDoneAnswerAreCanonical();
   await testErrorDoesNotWaitForEOF();
+  await testUnexpectedEOFRejectsPartialAnswer();
+  await testMalformedDoneRejectsWithoutWaitingForEOF();
   console.log("ok");
 }
 

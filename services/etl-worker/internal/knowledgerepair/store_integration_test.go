@@ -53,7 +53,7 @@ func TestPostgresRepairLifecycle(t *testing.T) {
 	if _, err := store.Begin(ctx, "alpha", id, uuid.NewString(), "verifying", "30"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("verification without diagnosis: %v", err)
 	}
-	if _, err := store.Close(ctx, "alpha", id); !errors.Is(err, ErrConflict) {
+	if _, _, err := store.Close(ctx, "alpha", id, uuid.NewString()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("close without verification: %v", err)
 	}
 
@@ -86,7 +86,7 @@ func TestPostgresRepairLifecycle(t *testing.T) {
 		t.Fatalf("persist diagnosis and evidence: %+v, error %v", saved, err)
 	}
 
-	verify := func(version, generation string) {
+	verify := func(version, generation string) string {
 		t.Helper()
 		runID := uuid.NewString()
 		item, err := store.Begin(ctx, "alpha", id, runID, "verifying", "30")
@@ -94,24 +94,53 @@ func TestPostgresRepairLifecycle(t *testing.T) {
 			t.Fatalf("begin verification: %+v, error %v", item, err)
 		}
 		item.Status = "verified"
-		item.Verification = &Verification{ReleaseRequestID: "release", DocumentID: "policy", DocumentVersionID: version, GenerationID: generation}
+		item.Verification = &Verification{ID: runID, ReleaseRequestID: "release", DocumentID: "policy", DocumentVersionID: version, GenerationID: generation}
 		if saved, err := store.Finish(ctx, "alpha", id, runID, item); err != nil || saved.Status != "verified" ||
-			saved.Verification == nil || saved.Verification.GenerationID != generation {
+			saved.Verification == nil || saved.Verification.ID != runID || saved.Verification.GenerationID != generation {
 			t.Fatalf("finish verification: %+v, error %v", saved, err)
 		}
+		return runID
 	}
-	verify("v1", "g1")
+	firstVerification := verify("v1", "g1")
+	if _, err := store.Begin(ctx, "alpha", id, uuid.NewString(), "diagnosing", ""); !errors.Is(err, ErrConflict) {
+		t.Fatalf("diagnosis overwrote a verified repair: %v", err)
+	}
+	if saved, err := store.Get(ctx, "alpha", id); err != nil || saved.Status != "verified" || saved.Verification.ConfirmationID() != firstVerification {
+		t.Fatalf("diagnosis changed a verified repair: %+v, error %v", saved, err)
+	}
 	execute(`UPDATE document_releases SET current_version_id='v2',published_version_id='v2',published_generation_id='g2'
 		WHERE tenant_id='alpha' AND document_id='policy'`)
-	if _, err := store.Close(ctx, "alpha", id); !errors.Is(err, ErrConflict) {
+	if _, _, err := store.Close(ctx, "alpha", id, firstVerification); !errors.Is(err, ErrConflict) {
 		t.Fatalf("closed using superseded release: %v", err)
 	}
-	verify("v2", "g2")
-	if item, err := store.Close(ctx, "alpha", id); err != nil || item.Status != "closed" {
-		t.Fatalf("close using current release: status %q, error %v", item.Status, err)
+	previousVerification := verify("v2", "g2")
+	currentVerification := verify("v2", "g2")
+	if _, _, err := store.Close(ctx, "alpha", id, previousVerification); !errors.Is(err, ErrConflict) {
+		t.Fatalf("closed using superseded verification for the same release: %v", err)
+	}
+	if item, changed, err := store.Close(ctx, "alpha", id, currentVerification); err != nil || !changed || item.Status != "closed" {
+		t.Fatalf("close using current verification: status %q, changed %v, error %v", item.Status, changed, err)
+	}
+	if item, changed, err := store.Close(ctx, "alpha", id, currentVerification); err != nil || changed || item.Status != "closed" {
+		t.Fatalf("retry close: status %q, changed %v, error %v", item.Status, changed, err)
+	}
+	if _, _, err := store.Close(ctx, "alpha", id, previousVerification); !errors.Is(err, ErrConflict) {
+		t.Fatalf("accepted a stale confirmation after close: %v", err)
 	}
 	if _, err := store.Begin(ctx, "alpha", id, uuid.NewString(), "diagnosing", ""); !errors.Is(err, ErrConflict) {
 		t.Fatalf("closed case was reopened: %v", err)
+	}
+
+	legacyID := uuid.NewString()
+	legacyTime := "2026-01-01T12:34:56.123456Z"
+	execute(`INSERT INTO knowledge_repairs (tenant_id,id,space_id,question,status,verification)
+		VALUES ('alpha',$1,'policies','What is the old limit?','verified',
+			jsonb_build_object('document_id','policy','document_version_id','v2','generation_id','g2','verified_at',$2::text))`, legacyID, legacyTime)
+	if item, changed, err := store.Close(ctx, "alpha", legacyID, legacyTime); err != nil || !changed || item.Status != "closed" {
+		t.Fatalf("close legacy verification: status %q, changed %v, error %v", item.Status, changed, err)
+	}
+	if item, changed, err := store.Close(ctx, "alpha", legacyID, legacyTime); err != nil || changed || item.Status != "closed" {
+		t.Fatalf("retry close legacy verification: status %q, changed %v, error %v", item.Status, changed, err)
 	}
 }
 

@@ -58,6 +58,10 @@ class FeedbackDiagnosis(StrictModel):
     follow_up_query: Annotated[str, StringConstraints(max_length=300)] = ""
 
 
+class FeedbackModelDiagnosis(FeedbackDiagnosis):
+    missing_requirements: list[ShortText] = Field(max_length=10)
+
+
 class FeedbackDiagnosisResponse(FeedbackDiagnosis):
     corrected_answer: str
 
@@ -81,7 +85,42 @@ Tool = Annotated[Search | Document | Probe, Field(discriminator="name")]
 
 class ToolEvidence(StrictModel):
     evidence_id: EvidenceID
-    data: Any
+    data: dict[str, Any]
+
+
+class DocumentObservation(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    doc_id: ShortText
+    publication_status: str = ""
+    doc_status: str = ""
+    published_version_id: str = ""
+    published_generation_id: str = ""
+    candidate_release_request_state: str = ""
+
+
+class CitationObservation(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    doc_id: ShortText
+    content: str
+    document_version_id: str
+    generation_id: str
+
+
+class SearchObservation(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    hits: list[CitationObservation]
+    registry_matches: list[DocumentObservation]
+
+
+class ProbeObservation(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    answer: str
+    refusal_reason: str = ""
+    citations: list[CitationObservation]
 
 
 class ToolTrace(StrictModel):
