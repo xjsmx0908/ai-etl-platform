@@ -49,3 +49,17 @@ fi
 
 docker exec --user nobody "$container_name" test -r /tmp/alertmanager-runtime/secrets/alert_webhook_token
 docker exec --user nobody "$container_name" grep -q '^Uid:[[:space:]]*65534' /proc/1/status
+
+docker cp "$(dirname "$0")/alertmanager.yml" "$container_name:/tmp/production-alertmanager.yml"
+for alert in 'IndexGenerationFailed:warning' 'IndexGenerationRepairExhausted:critical' 'HostRootDiskSpaceCritical:critical'; do
+    name=${alert%:*}
+    severity=${alert#*:}
+    expected_matcher='alertname=~"IndexGenerationFailed|IndexGenerationRepairExhausted"'
+    if [ "$name" = HostRootDiskSpaceCritical ]; then
+        expected_matcher='severity="critical"'
+    fi
+    route=$(docker exec "$container_name" amtool config routes test \
+        --config.file=/tmp/production-alertmanager.yml --tree \
+        --verify.receivers=enterprise-notifications "alertname=$name" "severity=$severity")
+    printf '%s\n' "$route" | grep -Fq "$expected_matcher"
+done

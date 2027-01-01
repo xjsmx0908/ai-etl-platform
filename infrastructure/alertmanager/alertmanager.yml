@@ -12,6 +12,9 @@ route:
   repeat_interval: 4h
   routes:
     - matchers:
+        - alertname=~"IndexGenerationFailed|IndexGenerationRepairExhausted"
+      repeat_interval: 24h
+    - matchers:
         - severity="critical"
       group_wait: 5s
       repeat_interval: 30m
@@ -28,6 +31,12 @@ receivers:
             credentials_file: /run/secrets/alert_webhook_token
 
 inhibit_rules:
+  - source_matchers:
+      - alertname="HostRootDiskSpaceCritical"
+    target_matchers:
+      - alertname="HostRootDiskSpaceLow"
+    equal:
+      - mountpoint
   - source_matchers:
       - severity="critical"
     target_matchers:
