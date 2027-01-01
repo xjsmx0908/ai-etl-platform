@@ -15,7 +15,8 @@ export async function consumeQuerySSEStream<TSource = unknown, TMeta = { duratio
   const decoder = new TextDecoder();
   let buffer = "";
 
-  const handleEvent = (raw: string): "done" | "error" | undefined => {
+  const incompleteAnswer = "连接已中断，回答尚未完成，请重新提问。";
+  const handleEvent = (raw: string) => {
     const lines = raw.split("\n");
     let event = "message";
     let data = "";
@@ -23,74 +24,73 @@ export async function consumeQuerySSEStream<TSource = unknown, TMeta = { duratio
       if (line.startsWith("event:")) event = line.slice(6).trim();
       if (line.startsWith("data:")) data += line.slice(5).trim();
     }
-    if (!data) {
-      return event === "done" || event === "error" ? event : undefined;
-    }
+    let payload;
     try {
-      const payload = JSON.parse(data);
-      switch (event) {
-        case "status":
-          handlers.onStatus?.({
-            stage: payload.stage || "processing",
-            message: payload.message || "处理中…",
-            state: payload.state || "running",
-          });
-          break;
-        case "sources":
-          handlers.onSources?.((payload.sources || []) as TSource[]);
-          break;
-        case "delta":
-          handlers.onDelta?.(payload.text || "");
-          break;
-        case "replace":
-          handlers.onReplace?.(payload.text || "");
-          if (payload.sources || payload.citations) {
-            handlers.onSources?.((payload.citations || payload.sources || []) as TSource[]);
-          }
-          break;
-        case "done":
-          handlers.onDone?.({
-            duration: payload.duration || "",
-            token_usage: payload.token_usage,
-            prompt_version: payload.prompt_version,
-            retrieval: payload.retrieval,
-            answer: payload.answer,
-            sources: payload.sources,
-            citations: payload.citations,
-            ttft: payload.ttft,
-            refusal_reason: payload.refusal_reason,
-          } as TMeta);
-          return "done";
-        case "error":
-          handlers.onError?.(payload.error || "服务错误");
-          return "error";
-      }
+      payload = JSON.parse(data);
     } catch {
-      if (event === "done" || event === "error") return event;
+      payload = null;
     }
-    return undefined;
+    if (event === "error") {
+      const message = typeof payload?.error === "string" && payload.error ? payload.error : "服务错误";
+      if (!handlers.onError) throw new Error(message);
+      handlers.onError(message);
+      return true;
+    }
+    if (event === "done" && typeof payload?.duration !== "string") throw new Error(incompleteAnswer);
+    if (!payload || typeof payload !== "object") return false;
+
+    switch (event) {
+      case "status":
+        handlers.onStatus?.({
+          stage: payload.stage || "processing",
+          message: payload.message || "处理中…",
+          state: payload.state || "running",
+        });
+        break;
+      case "sources":
+        handlers.onSources?.((payload.sources || []) as TSource[]);
+        break;
+      case "delta":
+        handlers.onDelta?.(payload.text || "");
+        break;
+      case "replace":
+        handlers.onReplace?.(payload.text || "");
+        if (payload.sources || payload.citations) {
+          handlers.onSources?.((payload.citations || payload.sources || []) as TSource[]);
+        }
+        break;
+      case "done":
+        handlers.onDone?.({
+          duration: payload.duration,
+          token_usage: payload.token_usage,
+          prompt_version: payload.prompt_version,
+          retrieval: payload.retrieval,
+          answer: payload.answer,
+          sources: payload.sources,
+          citations: payload.citations,
+          feedback_id: payload.feedback_id,
+          ttft: payload.ttft,
+          refusal_reason: payload.refusal_reason,
+        } as TMeta);
+        return true;
+    }
+    return false;
   };
 
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done) throw new Error(incompleteAnswer);
       buffer += decoder.decode(value, { stream: true });
       let idx;
       while ((idx = buffer.indexOf("\n\n")) >= 0) {
         const event = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 2);
-        if (handleEvent(event)) {
-          await reader.cancel().catch(() => undefined);
-          return;
-        }
+        if (handleEvent(event)) return;
       }
     }
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // cancel() already released the lock
-    }
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }

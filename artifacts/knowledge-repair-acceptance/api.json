@@ -1,0 +1,19 @@
+{
+  "case_id": "1919e3ba-2fda-491e-9144-3c9121df8e0c",
+  "space_id": "repair-acd92e9a",
+  "diagnose_seconds": 8.01,
+  "disposition": "awaiting_publication",
+  "tools": [
+    "search",
+    "document"
+  ],
+  "release_request_id": "request-385be05ecbe58a5aec01f7e4d9e26ff4",
+  "final_status": "closed",
+  "exact_member_citation": true,
+  "approval_gate": true,
+  "cross_tenant_isolation": true,
+  "member_without_access_denied": true,
+  "unauthenticated_callback_denied": true,
+  "agent_failure_retryable": true,
+  "superseded_verification_rejected": true
+}

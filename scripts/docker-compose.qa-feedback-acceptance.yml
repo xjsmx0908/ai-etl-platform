@@ -1,0 +1,7 @@
+services:
+  query-api:
+    environment:
+      QA_FEEDBACK_ENABLED: "true"
+      RETRIEVAL_MIN_RELEVANCE: "0.01"
+  release-model:
+    command: ["python", "-u", "/mock-openai-server.py", "--dim", "${EMBED_DIMENSION}", "--release-fitness", "--qa-feedback"]

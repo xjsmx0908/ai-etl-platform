@@ -13,13 +13,15 @@ func sourceContextsFromCandidates(candidates []retrieval.Candidate, documents ma
 	sources := make([]SourceContext, 0, len(candidates))
 	for _, c := range candidates {
 		source := SourceContext{
-			ChunkID:         c.ChunkID,
-			DocID:           c.DocID,
-			Content:         c.Content,
-			Score:           c.Score,
-			TenantID:        c.TenantID,
-			KnowledgeBase:   c.Metadata["knowledge_base_id"],
-			ApplicableScope: c.Metadata["applicable_scope"],
+			ChunkID:           c.ChunkID,
+			DocID:             c.DocID,
+			Content:           c.Content,
+			Score:             c.Score,
+			TenantID:          c.TenantID,
+			KnowledgeBase:     c.Metadata["knowledge_base_id"],
+			ApplicableScope:   c.Metadata["applicable_scope"],
+			DocumentVersionID: c.DocumentVersionID,
+			GenerationID:      c.GenerationID,
 		}
 		if document, ok := documents[c.DocID]; ok {
 			source.FileName = document.FileName

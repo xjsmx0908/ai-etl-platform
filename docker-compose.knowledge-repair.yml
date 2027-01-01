@@ -1,0 +1,44 @@
+services:
+  query-api:
+    environment:
+      KNOWLEDGE_REPAIR_URL: http://knowledge-repair-agent:8093
+      KNOWLEDGE_REPAIR_TOKEN_FILE: /run/secrets/knowledge_repair_token
+      QA_FEEDBACK_ENABLED: ${QA_FEEDBACK_ENABLED:-false}
+    secrets:
+      - knowledge_repair_token
+
+  knowledge-repair-agent:
+    build:
+      context: ./services/knowledge-repair-agent
+    environment:
+      KNOWLEDGE_REPAIR_QUERY_API_URL: http://query-api:8080
+      KNOWLEDGE_REPAIR_TOKEN_FILE: /run/secrets/knowledge_repair_token
+      KNOWLEDGE_REPAIR_MODEL: ${KNOWLEDGE_REPAIR_MODEL:-${LLM_MODEL:-qwen2.5:7b}}
+      KNOWLEDGE_REPAIR_MODEL_BASE_URL: ${KNOWLEDGE_REPAIR_MODEL_BASE_URL:-${LLM_ENDPOINT:-http://host.docker.internal:11434/v1}}
+      KNOWLEDGE_REPAIR_MODEL_API_KEY_FILE: /run/secrets/llm_api_key
+      KNOWLEDGE_REPAIR_MODEL_API_KEY: ${LLM_API_KEY:-}
+      KNOWLEDGE_REPAIR_MODEL_DISABLE_THINKING: ${KNOWLEDGE_REPAIR_MODEL_DISABLE_THINKING:-false}
+      KNOWLEDGE_REPAIR_TIMEOUT_SECONDS: ${KNOWLEDGE_REPAIR_TIMEOUT_SECONDS:-43}
+      KNOWLEDGE_REPAIR_MAX_CONCURRENT_RUNS: ${KNOWLEDGE_REPAIR_MAX_CONCURRENT_RUNS:-2}
+    secrets:
+      - knowledge_repair_token
+      - llm_api_key
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '1.0'
+    restart: unless-stopped
+
+secrets:
+  knowledge_repair_token:
+    file: ${KNOWLEDGE_REPAIR_TOKEN_FILE_PATH:?Set KNOWLEDGE_REPAIR_TOKEN_FILE_PATH for the repair service}

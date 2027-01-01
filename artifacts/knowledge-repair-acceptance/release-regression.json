@@ -1,0 +1,249 @@
+{
+  "schema_version": "1.0",
+  "suite": "release-center-functional-acceptance",
+  "status": "passed",
+  "started_at": "2026-12-30T08:57:25.784485+00:00",
+  "finished_at": "2026-12-30T08:59:34.573837+00:00",
+  "scenarios": [
+    {
+      "name": "ordinary_managed_document",
+      "observations": [
+        {
+          "doc_id": "rc-ordinary-9e225053",
+          "state": "published",
+          "required_approvals": 1,
+          "review_status": "completed",
+          "model": "release-mock-classifier",
+          "prompt_version": "simple-review-v1",
+          "exact_candidate_bound": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "confidential_two_admins",
+      "observations": [
+        {
+          "doc_id": "rc-confidential-b3cd91f9",
+          "required_approvals": 2,
+          "recommendation": "publish",
+          "first_approval_state": "approval_pending",
+          "final_state": "published",
+          "idempotent_replay": true,
+          "non_admin_rejected": true,
+          "requester_rejected": true,
+          "conflict_rejected": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "confidential_sensitive_two_admins",
+      "observations": [
+        {
+          "doc_id": "rc-confidential-sensitive-954d9d90",
+          "finding": "sensitive_data_detected",
+          "risk": "high",
+          "required_approvals": 2,
+          "first_approval_state": "approval_pending",
+          "final_state": "published",
+          "evidence_bound_to_current_chunks": true,
+          "standalone_report_matches": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "agent_unavailable_manual_exception",
+      "observations": [
+        {
+          "doc_id": "rc-http-error-e3955d92",
+          "review_status": "failed",
+          "risk": "high",
+          "request_state": "manual_exception",
+          "required_approvals": 2,
+          "empty_reason_rejected": true,
+          "first_approval_state": "manual_exception",
+          "final_state": "published"
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "agent_invalid_classification",
+      "observations": [
+        {
+          "doc_id": "rc-missing-classification-23aee20e",
+          "fixture": "missing-classification",
+          "review_status": "failed",
+          "request_state": "manual_exception",
+          "diagnostic": "fitness_response_invalid"
+        },
+        {
+          "doc_id": "rc-invalid-classification-935d71e9",
+          "fixture": "invalid-classification",
+          "review_status": "failed",
+          "request_state": "manual_exception",
+          "diagnostic": "fitness_response_invalid"
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "internal_sensitive_content",
+      "observations": [
+        {
+          "doc_id": "rc-sensitive-839fb488",
+          "finding": "sensitive_data_detected",
+          "state": "needs_info",
+          "risk": "high"
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "prompt_injection_content",
+      "observations": [
+        {
+          "doc_id": "rc-injection-c0608f8e",
+          "state": "needs_info",
+          "finding": "prompt_injection_detected"
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "deterministic_gate_blocker",
+      "observations": [
+        {
+          "doc_id": "rc-blocked-9f24c768",
+          "state": "needs_info",
+          "blockers": [
+            "owner_required"
+          ]
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "stale_request_after_replacement",
+      "observations": [
+        {
+          "doc_id": "rc-stale-c08d8bce",
+          "request_id": "request-2d1b067be086096ca7cb303bb46f7c96",
+          "state": "needs_info",
+          "stale_approval_rejected": true,
+          "replacement_generation_changed": true,
+          "old_findings_excluded": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "rejected_request_terminal",
+      "observations": [
+        {
+          "doc_id": "rc-rejected-2c17ebe2",
+          "state": "rejected",
+          "later_approval_rejected": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "cross_tenant_isolation",
+      "observations": [
+        {
+          "unauthenticated": 401,
+          "admin_access": 200,
+          "missing_review": 404,
+          "cross_tenant_overview_hidden": true,
+          "cross_tenant_document": 404,
+          "cross_tenant_request": 404,
+          "cross_tenant_review": 404,
+          "cross_tenant_decision": 409
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "knowledge_space_fit_match",
+      "observations": [
+        {
+          "doc_id": "rc-space-match-0e418672",
+          "space_fit": "match",
+          "knowledge_usable": "usable",
+          "state": "published",
+          "document_untyped": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "knowledge_space_unfit",
+      "observations": [
+        {
+          "doc_id": "rc-space-unfit-00039cb1",
+          "space_fit": "mismatch",
+          "state": "needs_info",
+          "findings": [
+            "not_knowledge",
+            "space_mismatch"
+          ],
+          "document_untyped": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "not_formal_knowledge",
+      "observations": [
+        {
+          "doc_id": "rc-not-knowledge-0f047cbf",
+          "knowledge_usable": "not_knowledge",
+          "state": "needs_info",
+          "findings": [
+            "not_knowledge"
+          ],
+          "document_untyped": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    },
+    {
+      "name": "expired_report_same_candidate",
+      "observations": [
+        {
+          "doc_id": "rc-expired-72f3dbfd",
+          "request_id": "request-345d07ae860e52b06496525a6a8dcc0e",
+          "expired_review_id": "review-345d07ae860e52b06496525a6a8dcc0e",
+          "refreshed_review_id": "review-6c553eaa1bc05b86",
+          "review_status": "expired",
+          "expired_approval_rejected": true,
+          "same_candidate_re_reviewed": true,
+          "terminal_evidence_retained": true
+        }
+      ],
+      "status": "passed",
+      "error": ""
+    }
+  ],
+  "environment": {
+    "observation_seam": "public HTTP",
+    "model_backend": "deterministic"
+  }
+}

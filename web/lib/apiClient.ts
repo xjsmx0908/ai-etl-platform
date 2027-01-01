@@ -1,6 +1,8 @@
 import type {
   AgentApproval,
   AgentRun,
+  AnswerFeedback,
+  AnswerFeedbackHistory,
   AnswerMeta,
   AuditListResponse,
   Document,
@@ -9,6 +11,9 @@ import type {
   DocumentsResponse,
   Health,
   LoginResponse,
+  KnowledgeRepair,
+  KnowledgeRepairAction,
+  KnowledgeRepairStatusFilter,
   KnowledgeSpace,
   ReleaseRequestsResponse,
   ReleaseRequestDetail,
@@ -29,6 +34,12 @@ import { consumeQuerySSEStream } from "./querySSE";
 const BASE = "/api";
 
 type RequestOptions = RequestInit & { redirectOn401?: boolean };
+
+export class APIRequestError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
 
 async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
   const { redirectOn401 = true, ...fetchInit } = init;
@@ -87,7 +98,7 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
       clearUser();
       if (typeof window !== "undefined") window.location.replace("/login");
     }
-    throw new Error(message);
+    throw new APIRequestError(message, resp.status);
   }
   return data as T;
 }
@@ -335,6 +346,51 @@ export async function decideReleaseRequest(id: string, decision: "approved" | "r
   return request<ReleaseRequestDetail>(`/release-center/requests/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ decision, reason }) });
 }
 
+export function listKnowledgeRepairs(
+  filters: { space_id?: string; status?: KnowledgeRepairStatusFilter; offset?: number },
+  signal?: AbortSignal,
+): Promise<KnowledgeRepair[]> {
+  const params = new URLSearchParams();
+  if (filters.space_id) params.set("space_id", filters.space_id);
+  if (filters.status) params.set("status", filters.status);
+  if (filters.offset) params.set("offset", String(filters.offset));
+  return request(`/knowledge-repairs?${params}`, { signal });
+}
+
+export function getKnowledgeRepair(id: string, signal?: AbortSignal): Promise<KnowledgeRepair> {
+  return request(`/knowledge-repairs/${encodeURIComponent(id)}`, { signal });
+}
+
+export function createKnowledgeRepair(params: { space_id: string; question: string; expected_answer?: string }): Promise<KnowledgeRepair> {
+  return request("/knowledge-repairs", { method: "POST", body: JSON.stringify(params) });
+}
+
+export type KnowledgeRepairUpdate =
+  | ["diagnose"]
+  | ["triage", { case_updated_at: string; action: KnowledgeRepairAction; note: string; release_request_id?: string }]
+  | ["verify", { triage_id: string; username?: string; expected_answer: string }]
+  | ["close", { triage_id: string; verification_id?: string; reason: string }];
+
+export function updateKnowledgeRepair(id: string, ...[action, params]: KnowledgeRepairUpdate): Promise<KnowledgeRepair> {
+  return request(`/knowledge-repairs/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    body: JSON.stringify(params ?? {}),
+  });
+}
+
+export function submitAnswerFeedback(id: string, note: string): Promise<AnswerFeedback> {
+  return request(`/qa-feedback/${encodeURIComponent(id)}`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+export function getAnswerFeedback(id: string, signal?: AbortSignal): Promise<AnswerFeedback> {
+  return request(`/qa-feedback/${encodeURIComponent(id)}`, { signal });
+}
+
+export function listAnswerFeedback(before?: string, signal?: AbortSignal): Promise<AnswerFeedbackHistory> {
+  const suffix = before ? `?before=${encodeURIComponent(before)}` : "";
+  return request(`/qa-feedback${suffix}`, { signal });
+}
+
 export async function getAgentRun(id: string): Promise<AgentRun> {
   return request<AgentRun>(`/agent/runs/${encodeURIComponent(id)}`);
 }
@@ -381,7 +437,7 @@ export async function querySSE(
   question: string,
   handlers: QuerySSEHandlers,
   signal?: AbortSignal,
-  filters?: { knowledge_space_id?: string }
+  filters?: { knowledge_space_id?: string; track_feedback?: boolean }
 ): Promise<void> {
   const resp = await fetch(`${BASE}/query`, {
     method: "POST",
@@ -433,6 +489,13 @@ export const apiClient = {
 	getReleaseRequest,
 	getReleaseReview,
 	decideReleaseRequest,
+  listKnowledgeRepairs,
+  getKnowledgeRepair,
+  createKnowledgeRepair,
+  updateKnowledgeRepair,
+  submitAnswerFeedback,
+  getAnswerFeedback,
+  listAnswerFeedback,
   getAgentRun,
   listAgentApprovals,
   approveAgentRun,

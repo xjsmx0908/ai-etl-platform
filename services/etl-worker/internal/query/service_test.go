@@ -1508,6 +1508,34 @@ type recordingQueryObserver struct {
 	failures []string
 }
 
+func TestFeedbackEvidenceDoesNotRecordAnswerOutcomes(t *testing.T) {
+	for _, test := range []struct {
+		name, question string
+		qdrantStatus   int
+	}{
+		{name: "retrieval only", question: "How do I reset the device?"},
+		{name: "exact reference missing", question: "How do I reset PUMP-47001?"},
+		{name: "retrieval failure", question: "How do I reset the device?", qdrantStatus: http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fixture := newQueryFixture(t, queryFixtureOptions{
+				qdrantStatus: test.qdrantStatus,
+				points:       `{"score":0.95,"payload":{"chunk_id":"chunk","doc_id":"manual","content":"Use button B.","tenant_id":"tenant-a"}}`,
+			})
+			response, err := fixture.svc.FeedbackEvidence(context.Background(), Request{Question: test.question}, AccessContext{
+				TenantID: "tenant-a", UserID: "alice", Role: "user",
+			})
+			if (err != nil) != (test.qdrantStatus != 0) || fixture.llmCalls.Load() != 0 {
+				t.Fatalf("feedback response=%+v err=%v model calls=%d", response, err, fixture.llmCalls.Load())
+			}
+			obs := fixture.obs
+			if len(obs.outcomes)+len(obs.refusals)+len(obs.failures) != 0 {
+				t.Fatalf("background retrieval changed answer metrics: outcomes=%v refusals=%v failures=%v", obs.outcomes, obs.refusals, obs.failures)
+			}
+		})
+	}
+}
+
 type recordedQueryOutcome struct {
 	tenantID  string
 	status    string

@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("fs");
+const assert = require("node:assert/strict");
 const os = require("os");
 const path = require("path");
 const ts = require(path.resolve(__dirname, "../../web/node_modules/typescript"));
@@ -97,7 +98,7 @@ async function testReplaceAndDoneAnswerAreCanonical() {
     encodeEvents([
       { event: "delta", data: { text: "provisional" } },
       { event: "replace", data: { text: "未找到相关文档，无法回答该问题。", sources: [] } },
-      { event: "done", data: { duration: "1s", answer: "未找到相关文档，无法回答该问题。", sources: [], citations: [] } },
+      { event: "done", data: { duration: "1s", answer: "未找到相关文档，无法回答该问题。", sources: [], citations: [], feedback_id: "feedback-refusal" } },
     ])
   );
 
@@ -120,6 +121,9 @@ async function testReplaceAndDoneAnswerAreCanonical() {
   }
   if (received.done.length !== 1 || received.done[0].answer !== "未找到相关文档，无法回答该问题。") {
     throw new Error(`expected canonical done.answer, got ${JSON.stringify(received.done)}`);
+  }
+  if (received.done[0].feedback_id !== "feedback-refusal") {
+    throw new Error(`expected a feedback ID for a refusal, got ${JSON.stringify(received.done)}`);
   }
 }
 
@@ -146,10 +150,46 @@ async function testErrorDoesNotWaitForEOF() {
   }
 }
 
+async function testUnexpectedEOFRejectsPartialAnswer() {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encodeEvents([{ event: "delta", data: { text: "partial answer" } }]));
+      controller.close();
+    },
+  });
+  const deltas = [];
+
+  await assert.rejects(
+    consumeQuerySSEStream(body, {
+      onDelta: (text) => deltas.push(text),
+      onDone: () => assert.fail("partial answer cannot be done"),
+    }),
+    /回答尚未完成/
+  );
+  assert.deepEqual(deltas, ["partial answer"]);
+}
+
+async function testMalformedDoneRejectsWithoutWaitingForEOF() {
+  for (const data of ["", "not-json", "null", "[]", "{}"]) {
+    const body = hangingStream(new TextEncoder().encode(`event: done\ndata: ${data}\n\n`));
+
+    await assert.rejects(
+      withTimeout(
+        consumeQuerySSEStream(body, { onDone: () => assert.fail("invalid done event") }),
+        500,
+        "malformed-done-without-eof"
+      ),
+      /回答尚未完成/
+    );
+  }
+}
+
 async function main() {
   await testDoneDoesNotWaitForEOF();
   await testReplaceAndDoneAnswerAreCanonical();
   await testErrorDoesNotWaitForEOF();
+  await testUnexpectedEOFRejectsPartialAnswer();
+  await testMalformedDoneRejectsWithoutWaitingForEOF();
   console.log("ok");
 }
 

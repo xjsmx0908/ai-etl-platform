@@ -73,6 +73,10 @@ def classification_waiting(fixture: str) -> bool:
     return compose("exec", "-T", "release-model", "test", "-f", f"/tmp/release-acceptance-{fixture}.waiting", check=False)
 
 
+def arm_classification(fixture: str) -> None:
+    compose("exec", "-T", "release-model", "touch", f"/tmp/release-acceptance-{fixture}.armed")
+
+
 def release_classification(fixture: str) -> None:
     compose("exec", "-T", "release-model", "touch", f"/tmp/release-acceptance-{fixture}.released")
 
@@ -163,7 +167,7 @@ class Runner:
         self.ensure_space(self.legal_space, "Legal Policy", "存放已生效的劳动合同、合规条款和法务批复")
 
         foreign_tenant = "release-functional-foreign"
-        foreign_user = "release-foreign-admin"
+        foreign_user = "release-foreign-admin-" + uuid.uuid4().hex[:8]
         foreign_password = "release-foreign-password"
         self.client.request("POST", "/v1/tenants", self.admin, {"id": foreign_tenant, "name": "Release Functional Foreign"}, (201, 409))
         created = self.client.request("POST", "/v1/users", self.admin, {"username": foreign_user, "password": foreign_password, "role": "admin"}, (201,))
@@ -358,26 +362,29 @@ class Runner:
         s.observations.append({"doc_id": doc, "request_id": request["request_id"], "state": "needs_info", "stale_approval_rejected": True, "replacement_generation_changed": True, "old_findings_excluded": True})
 
     def expired(self, s: Scenario):
-        doc = "rc-expired-" + uuid.uuid4().hex[:8]
-        self.client.upload(self.admin, doc, self.space, "Pending policy release-acceptance-expiry-hold")
-        self.wait(lambda: self.task_done(self.admin, doc), "expiring candidate ingestion")
-        request, detail = self.review_for(self.admin, doc)
-        review = detail.get("review", {})
-        expires_at = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))
-        remaining = (expires_at - datetime.now(timezone.utc)).total_seconds()
-        if not 0 < remaining < self.timeout or request["state"] != "approval_pending":
-            raise AcceptanceError(f"invalid review expiry fixture: {sanitize(detail)}")
-        request_path = f"/v1/release-center/requests/{request['request_id']}"
-        old_report_path = f"/v1/release-center/review-reports/{review['review_id']}"
+        suffix = uuid.uuid4().hex[:8]
+        doc = f"rc-expired-{suffix}"
+        fixture = f"expiry-{suffix}"
+        arm_classification(fixture)
         try:
-            self.wait(lambda: classification_waiting("expiry"), "classification for the expired candidate")
+            self.client.upload(self.admin, doc, self.space, f"Pending policy release-acceptance-{fixture}-hold")
+            self.wait(lambda: self.task_done(self.admin, doc), "expiring candidate ingestion")
+            request, detail = self.review_for(self.admin, doc)
+            review = detail.get("review", {})
+            expires_at = datetime.fromisoformat(review["expires_at"].replace("Z", "+00:00"))
+            remaining = (expires_at - datetime.now(timezone.utc)).total_seconds()
+            if not 0 < remaining < self.timeout or request["state"] != "approval_pending":
+                raise AcceptanceError(f"invalid review expiry fixture: {sanitize(detail)}")
+            request_path = f"/v1/release-center/requests/{request['request_id']}"
+            old_report_path = f"/v1/release-center/review-reports/{review['review_id']}"
+            self.wait(lambda: classification_waiting(fixture), "classification for the expired candidate")
             expired = self.client.request("GET", request_path, self.admin)
             expired_review = expired.get("review", {})
             if (expired["request"]["state"], expired_review.get("status"), expired_review.get("review_id")) != ("needs_info", "expired", review["review_id"]):
                 raise AcceptanceError(f"expired report reconciliation mismatch: {sanitize(expired)}")
             self.client.request("POST", f"{request_path}/decision", self.reviewer, {"decision": "approved"}, expected=(409,))
         finally:
-            release_classification("expiry")
+            release_classification(fixture)
 
         def refreshed_request():
             refreshed = self.client.request("GET", request_path, self.admin)

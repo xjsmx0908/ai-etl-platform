@@ -202,6 +202,7 @@ export type AnswerMeta = {
   answer?: string;
   sources?: Source[];
   citations?: Source[];
+  feedback_id?: string;
   ttft?: string;
   // Set only when `answer` is a refusal; names which reason produced it so the
   // UI can state the cause and the next step instead of one generic sentence.
@@ -209,6 +210,36 @@ export type AnswerMeta = {
   // exact_evidence_missing | evidence_filtered | insufficient_support |
   // sensitive_content | context_required.
   refusal_reason?: string;
+};
+
+export type AnswerFeedbackStatus = "queued" | "running" | "confirmed" | "corrected" | "needs_review" | "resolved" | "failed";
+
+export type AnswerFeedback = {
+  status: AnswerFeedbackStatus;
+  question: string;
+  submitted_at: string;
+  expires_at: string | null;
+  review_queued?: boolean;
+  resolution?: {
+    outcome: KnowledgeRepairOutcome;
+    reason: string;
+  };
+  correction?: {
+    answer: string;
+    citations: Source[];
+  };
+};
+
+export type AnswerFeedbackHistory = {
+  items: {
+    id: string;
+    space_id: string;
+    question: string;
+    status: AnswerFeedbackStatus | "completed";
+    review_queued?: boolean;
+    submitted_at: string;
+  }[];
+  next_cursor?: string;
 };
 
 export type TaskStatus = {
@@ -348,6 +379,91 @@ export type ReleaseOverviewItem = {
   approved_decisions?: number;
 };
 export type ReleaseOverviewResponse = { items: ReleaseOverviewItem[] };
+
+export type KnowledgeRepairStatus =
+  | "open"
+  | "diagnosing"
+  | "diagnosed"
+  | "diagnosis_failed"
+  | "verifying"
+  | "verified"
+  | "verification_failed"
+  | "closed";
+
+export type KnowledgeRepairTool = "search" | "document" | "probe" | "feedback";
+
+export type KnowledgeRepairEvidence = { id: string; name: KnowledgeRepairTool; data: unknown };
+
+export type KnowledgeRepairDiagnosis = {
+  disposition: string;
+  summary: string;
+  recommendation: string;
+  evidence_ids?: string[];
+  tool_calls?: { name: KnowledgeRepairTool; evidence_id: string }[];
+};
+
+export type KnowledgeRepairAction = "no_change" | "not_determined" | "awaiting_source" | "retrieval" | "publication";
+export type KnowledgeRepairOutcome = "no_change" | "not_determined" | "corrected";
+export type KnowledgeRepairStatusFilter = "active" | "all" | KnowledgeRepairStatus;
+
+export type KnowledgeRepairOriginal = {
+  refusal_reason?: string;
+  citations?: {
+    doc_id: string;
+    chunk_id?: string;
+    file_name?: string;
+    document_version_id?: string;
+    generation_id?: string;
+  }[];
+};
+
+export type KnowledgeRepair = {
+  id: string;
+  space_id: string;
+  question: string;
+  applicable_scope?: string;
+  expected_answer?: string;
+  status: KnowledgeRepairStatus;
+  diagnosis?: KnowledgeRepairDiagnosis;
+  evidence?: KnowledgeRepairEvidence[];
+  feedback_origin?: {
+    answer_id?: string;
+    issue?: string;
+    original?: KnowledgeRepairOriginal;
+    original_reviewable?: boolean;
+    diagnosis?: KnowledgeRepairDiagnosis;
+    evidence?: KnowledgeRepairEvidence[];
+  };
+  triage?: {
+    id: string;
+    action: KnowledgeRepairAction;
+    note: string;
+    release_request_id?: string;
+  };
+  resolution?: { outcome: KnowledgeRepairOutcome; reason: string };
+  verification?: {
+    id?: string;
+    release_request_id?: string;
+    username?: string;
+    document_id?: string;
+    document_version_id?: string;
+    generation_id?: string;
+    answer: string;
+    refusal_reason?: string;
+    citations?: {
+      doc_id: string;
+      chunk_id: string;
+      file_name: string;
+      document_version_id: string;
+      generation_id: string;
+      content: string;
+    }[];
+    verified_at: string;
+  };
+  error?: string;
+  created_at: string;
+  updated_at: string;
+};
 
 export type HealthService = { status: string; latency_ms: number };
 export type Health = {

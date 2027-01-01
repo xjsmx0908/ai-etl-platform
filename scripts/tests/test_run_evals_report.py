@@ -949,6 +949,53 @@ class JudgeReportTest(unittest.TestCase):
         self.assertEqual(missing["answer_assertion_reason"], "missing_required_source_citation")
         self.assertTrue(complete["answer_assertion_pass"], complete)
 
+    def test_structured_citations_are_authoritative(self):
+        module = self._load_module("run_evals_structured_citations")
+        case = module.EvalCase(
+            case_id="t",
+            query="find alpha001",
+            require_source_citation=True,
+            answer_must_include=["来源:"],
+        )
+        payload = {
+            "answer": "alpha001 涉及重试策略。",
+            "sources": [{"doc_id": "doc-1"}],
+            "citations": [{"doc_id": "doc-1"}],
+        }
+
+        cited = module.evaluate_answer_assertions(case, payload, ["doc-1"], True)
+        self.assertTrue(cited["answer_assertion_pass"], cited)
+        self.assertEqual(cited["answer_cited_doc_ids"], ["doc-1"])
+
+        payload["answer"] = "doc-1 记录了 alpha001 的重试策略。"
+        for citations in ([], None, {"doc_id": "doc-1"}, [{"doc_id": True}], [{"doc_id": "unretrieved"}]):
+            with self.subTest(citations=citations):
+                payload["citations"] = citations
+                uncited = module.evaluate_answer_assertions(case, payload, ["doc-1"], True)
+                self.assertFalse(uncited["answer_assertion_pass"])
+                self.assertEqual(uncited["answer_assertion_reason"], "missing_source_citation")
+                self.assertEqual(uncited["answer_cited_doc_ids"], [])
+
+    def test_structured_citations_must_cover_each_required_document(self):
+        module = self._load_module("run_evals_structured_cross_citation")
+        case = module.EvalCase(case_id="cross", query="How do both rules apply?")
+        document_ids = ["source-a", "source-b"]
+        sources = [{"doc_id": doc_id} for doc_id in document_ids]
+        payload = {
+            "answer": "Both rules apply.",
+            "sources": sources,
+            "citations": sources[:1],
+        }
+
+        missing = module.evaluate_answer_assertions(case, payload, document_ids, True, document_ids)
+        self.assertFalse(missing["answer_assertion_pass"])
+        self.assertEqual(missing["answer_assertion_reason"], "missing_required_source_citation")
+
+        payload["citations"] = sources
+        complete = module.evaluate_answer_assertions(case, payload, document_ids, True, document_ids)
+        self.assertTrue(complete["answer_assertion_pass"], complete)
+        self.assertEqual(complete["answer_cited_doc_ids"], document_ids)
+
     def test_cross_document_retrieval_requires_all_sources_in_same_result(self):
         module = self._load_module("run_evals_cross_retrieval")
         payloads = [
