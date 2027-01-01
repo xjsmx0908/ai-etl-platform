@@ -68,6 +68,10 @@
 | UAT-037 | 使用逻辑 | S2 | `/knowledge-repairs`、`/release-center` | admin | 已修复 | 发布记录和修复工单没有关联 | 工单直达指定审批，发布后复验引用准确版本 |
 | UAT-038 | 功能缺陷 | S1 | `/knowledge-repairs`、`/qa` | admin、readonly、user | 已修复 | 复验可替换为可见范围更大的成员 | 复验绑定原只读反馈者，拒绝替换普通成员 |
 | UAT-039 | 功能缺陷 | S2 | `/qa` | user | 已修复 | 保存的反馈进度链接显示结案前的状态 | 原问答打开保存链接及重载均显示当前结案结论 |
+| UAT-040 | 功能缺陷 | S2 | `/knowledge-repairs` | admin | 开放 | 重新排查遗漏用户疑点和原回答 | 首次核查与重新排查的请求字段核对 |
+| UAT-041 | 使用逻辑 | S2 | `/qa` | user | 开放 | 反馈依据换版后提示用户补线索 | Go 接口测试与 Chromium 响应回放 |
+| UAT-042 | 功能缺陷 | S2 | `/knowledge-repairs` | admin | 开放 | 可关联的发布申请被全租户列表上限截断 | 现网请求观测、Chromium 容量回放和查询核对 |
+| UAT-043 | 使用逻辑 | S3 | `/release-center`、`/agent` | admin | 开放 | 发布预审仍标为「Agent 预审」 | 现网页面和预审服务组装核对 |
 
 2026-09-09 已完成 D1 复验，旧九条不再处于「待复验」。UAT-001～016 于 2026-09-09 至 2026-09-11 关闭。UAT-017～020 于 2026-09-22 真实页面复验关闭，逐条证据见各条「复验」。
 
@@ -747,6 +751,50 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 修复：保存链接独立读取当前进度，同一回答在链接页只显示一个进度面板。
 - 候选复验（2026-12-31）：Web `3074a0da3b03`、API `8198b7077476`。从原问答打开保存链接和重载都显示「维持原回答」或「证据不足，未能确认原回答」及可查看期限。撤销反馈者的空间访问后，接口返回 403，页面仅显示不可查看提示，历史隐藏该空间的反馈。证据见候选目录 `qa-feedback-original-final-browser/results.json`。
 - 生产复验（2027-01-01）：保留提交反馈的原问答页面，管理员结案后点击保存进度链接，首次打开与重载均显示最新理由和查看期限。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/02-closed.png)
+
+### UAT-040 重新排查遗漏用户疑点和原回答
+
+- 类型：功能缺陷 · 级别：S2 · 状态：开放
+- 页面：`/knowledge-repairs` · 角色：admin
+- 复现：打开带用户备注的反馈工单，例如备注指出「问 A 型号，回答采用 B 型号流程」。点击「重新排查」，核对首次核查与重新排查的服务间请求字段。
+- 期望：重新排查收到此次举报的具体疑点和有权限使用的原回答上下文。
+- 实际：管理员能看到备注、原回答和初次取证。重新排查请求只发送空间、原问题、预期答复和工具令牌，Agent 无法直接判断其查到的资料是否支持被质疑的回答。UAT-034 覆盖原移交资料的展示和保留。
+- 证据：真实页面可查看工单上下文。输入缺口由源码确认，未据此判定某次真实模型的结论有误。 [首次核查请求](../services/etl-worker/cmd/api/qa_feedback_worker.go#L308) · [重新排查请求](../services/etl-worker/cmd/api/knowledge_repair_handlers.go#L356)
+- 归属：后端、Agent 服务
+- 建议：将疑点和允许使用的原答快照纳入重新排查契约，覆盖型号错引等原问题本身可正常回答的案例。
+
+### UAT-041 反馈依据换版后提示用户补线索
+
+- 类型：使用逻辑 · 级别：S2 · 状态：开放
+- 页面：`/qa` · 角色：user
+- 复现：反馈已确认原回答或给出更正后，发布替换其引用版本，再打开该反馈的进度页。可在 Chromium 拦截进度接口，回放 `{"status":"needs_review"}`。
+- 期望：页面解释原核查结果已失效，并提供以现行资料重新核查的操作。
+- 实际：接口隐藏失效结论，返回 `needs_review`，此次读取未创建人工工单或重新核查。页面显示「补充型号或资料名称后重新提问」，用户无法知道原资料已换版，也无法从进度页重新核查该条反馈。
+- 证据：`TestAnswerFeedbackHTTPAccess` 的 `source_generation_replaced` 和 `confirmation_withdrew_after_original_evidence_was_replaced` 均通过，Chromium 回放对应接口响应复现提示。未在生产替换实际资料。 [状态投影](../services/etl-worker/cmd/api/qa_feedback.go#L347) · [测试](../services/etl-worker/cmd/api/qa_feedback_test.go#L420) · [页面链接](../web/app/%28app%29/qa/AnswerFeedback.tsx#L293)
+- 归属：前端、后端
+- 建议：区分依据失效与原始线索不足，依据失效时提供按当前资料重新核查的入口。
+
+### UAT-042 发布申请可能从关联下拉框消失
+
+- 类型：功能缺陷 · 级别：S2 · 状态：开放
+- 页面：`/knowledge-repairs` · 角色：admin
+- 复现：确保工单所在空间有有效发布申请，同时让全租户最近更新的 100 份受管资料都来自其他空间。打开工单的发布申请下拉框。
+- 期望：管理员能从当前知识空间查找可关联申请，结果不受其他空间近期更新数影响。
+- 实际：页面请求不带空间条件的发布概览，接口按最近更新返回最多 100 份资料，页面收到后再筛当前空间与申请状态。回放中下拉框只显示「暂未关联」，页面提示没有可关联申请，管理员无法在工单中继续关联指定申请。
+- 证据：现网 Chromium 确认请求未带空间参数。用 Chromium 回放 100 条其他空间的结果确认空状态，SQL 确认先限制再筛空间。未构造生产大数据集。 [页面筛选](../web/app/%28app%29/knowledge-repairs/RepairDetail.tsx#L266) · [接口上限](../services/etl-worker/cmd/api/release_center_handlers.go#L154) · [存储查询](../services/etl-worker/internal/releasecenter/store.go#L111)
+- 归属：前端、后端
+- 建议：在服务端先按工单空间筛选可关联申请，再分页或搜索。
+
+### UAT-043 发布预审名称与现行处理方式不符
+
+- 类型：使用逻辑 · 级别：S3 · 状态：开放
+- 页面：`/release-center`、`/agent` · 角色：admin
+- 复现：在知识发布中心打开已预审资料，查看发布阶段和预审详情。
+- 期望：阶段名称能说明这是发布预审，使管理员能区分发布前检查与反馈工单里的 Agent 排查。
+- 实际：线上页面显示「Agent 预审」。当前服务使用规则和固定的模型判读，正常成功路径调用模型一次。
+- 证据：真实 Chromium 页面观察和预审服务组装核对。 [页面阶段](../web/app/%28app%29/agent/page.tsx#L240) · [服务组装](../services/etl-worker/cmd/api/main.go#L421) · [正常模型调用测试](../services/etl-worker/internal/agentapi/simple_review_test.go#L263)
+- 归属：前端
+- 建议：将阶段和详情统一为「发布预审」，继续显示判读结果和审批要求。
 
 ## 本轮未建单的缺口
 
