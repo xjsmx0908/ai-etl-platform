@@ -1,0 +1,109 @@
+{
+  "environment": "production",
+  "date_utc": "2027-01-01",
+  "revision": "8a512dbde2c7a58d7e1e9dc09ffe75019b8510af",
+  "merged_revision": "4a11432ec2a16aec953abd4b96945eed0dbf84ab",
+  "browser": "Chromium",
+  "synthetic_tenant_and_data": true,
+  "uat": {
+    "UAT-031": {
+      "status": "passed",
+      "managed_feedback_review_queued": true,
+      "awaiting_source_kept_open": true,
+      "outcome": "no_change",
+      "feedback_status": "resolved"
+    },
+    "UAT-032": {
+      "status": "passed",
+      "stale_verification_close_http": 409,
+      "repair_kept_open": true,
+      "revoked_progress_http": 403,
+      "revoked_feedback_hidden_from_history": true,
+      "scoped_membership_restored": true,
+      "fresh_verification_saved": true,
+      "close_after_fresh_verification_http": 200,
+      "reporter_reopened_corrected_resolution": true
+    },
+    "UAT-033": {
+      "status": "passed",
+      "page": 2,
+      "row_found": 26,
+      "verified": ["space", "status", "pagination", "direct link", "reload"]
+    },
+    "UAT-034": {
+      "status": "passed",
+      "original_issue_matched": true,
+      "original_diagnosis_retained": true,
+      "original_refusal_retained": true,
+      "original_evidence_count": 1,
+      "original_evidence_unchanged_after_rediagnosis": true,
+      "new_diagnosis_rendered": true
+    },
+    "UAT-035": {
+      "status": "passed",
+      "history_reopened_feedback": true,
+      "closure_reason_matched": true,
+      "validity_after_closure_days": 30
+    },
+    "UAT-036": {
+      "status": "passed_for_insufficient_evidence",
+      "personal_feedback_status": "needs_review",
+      "review_queued": false,
+      "next_step_focused_question_input": true,
+      "model_failure_coverage": "isolated browser and API acceptance"
+    },
+    "UAT-037": {
+      "status": "passed",
+      "linked_release_opened": true,
+      "verification_before_publication_http": 409,
+      "approved_by_different_admin": true,
+      "approved_candidate_document_version_and_generation_cited": true
+    },
+    "UAT-038": {
+      "status": "passed",
+      "verified_using_original_feedback_author": true,
+      "verifier_role": "readonly",
+      "substitute_verifier_http": 400,
+      "reporter_received_corrected_resolution": true
+    },
+    "UAT-039": {
+      "status": "passed",
+      "clicked_saveable_link_from_original_answer": true,
+      "fetched_latest_resolution": true,
+      "reload_kept_latest_resolution": true
+    }
+  },
+  "permissions": {
+    "same_tenant_admin_read_private_feedback_http": 404,
+    "same_tenant_non_owner_read_private_feedback_http": 404,
+    "member_read_repair_http": 403,
+    "foreign_tenant_read_repair_http": 404
+  },
+  "upgrade_rehearsal": {
+    "environment": "isolated PostgreSQL restored from production archive",
+    "applied_migrations": ["0036", "0037"],
+    "preexisting_repairs_retained": 5,
+    "preexisting_feedback_snapshots_retained": 11,
+    "linked_feedback": 5,
+    "linked_feedback_backfill_missing": 0
+  },
+  "release_center_regression": {
+    "environment": "isolated candidate stack",
+    "passed_cases": 15
+  },
+  "production_configuration": {
+    "persistent_overlay_valid": true,
+    "rollback_configuration_valid": true,
+    "matching_running_config_hash_services": ["query-api", "web", "knowledge-repair-agent"],
+    "release_workflow_run": "53105000142",
+    "main_ci_run": "53105000186"
+  },
+  "synthetic_account_cleanup": {
+    "affected_tenants": 2,
+    "accounts_inactive": 6,
+    "previous_sessions_denied": 6,
+    "previous_session_http": 401,
+    "password_logins_denied": 6,
+    "password_login_http": 403
+  }
+}

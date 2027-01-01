@@ -59,15 +59,15 @@
 | UAT-028 | 功能缺陷 | S2 | `/qa` | 全部 | 已修复 | 指代上文的问句被系统自己挑一个指代对象作答：引文忠实、grounding 通过，错的是前提 | 只有「刚才那份文档里还写了什么？」这类，它会自己挑一个指代对象（引文忠实，但指代是猜的） |
 | UAT-029 | 功能缺陷 | S2 | `/knowledge-repairs` | admin | 已修复 | 全页刷新切换所选修复单，复验显示另一个知识空间的发布文档 | 2026-12-30 浏览器验收发现，重建 Web 后双空间复验通过 |
 | UAT-030 | 功能缺陷 | S2 | `/qa` | user | 已修复 | 回答流中断后页面仍显示临时正文和引用 | 2026-12-30 在演示页面注入提前结束和显式错误，修复后两项均通过 |
-| UAT-031 | 功能缺陷 | S1 | `/knowledge-repairs` | admin | 待复验 | 无需改资料的反馈无法正常结案 | 隔离浏览器验证维持原答、说明原因并结案 |
-| UAT-032 | 功能缺陷 | S2 | `/knowledge-repairs` | admin | 待复验 | 复验成员撤权后仍可用旧复验关闭 | 隔离 PostgreSQL 集成测试覆盖撤权后关单冲突 |
-| UAT-033 | 功能缺陷 | S1 | `/knowledge-repairs` | admin | 待复验 | 管理员无法通过列表找回第 26 条之后的待办 | 隔离浏览器验证筛选和第 26 条找回 |
-| UAT-034 | 使用逻辑 | S2 | `/knowledge-repairs` | admin | 待复验 | 人工接手缺少具体疑点，重新排查覆盖原移交证据 | 隔离浏览器验证重新排查后保留原疑点与原取证 |
-| UAT-035 | 功能缺陷 | S2 | `/qa` | user | 待复验 | 反馈入口容易丢失，进度在人工处理期间也会过期 | 隔离窄屏浏览器验证历史入口和结案期限 |
-| UAT-036 | 使用逻辑 | S2 | `/qa` | user | 待复验 | 自动核查失败或缺证且未移交时无后续动作 | 隔离浏览器验证个人空间两种结果均可补线索后重新提问 |
-| UAT-037 | 使用逻辑 | S2 | `/knowledge-repairs`、`/release-center` | admin | 待复验 | 发布记录和修复工单没有关联 | 隔离浏览器验证工单直达审批和目标版本复验 |
-| UAT-038 | 功能缺陷 | S1 | `/knowledge-repairs`、`/qa` | admin、readonly、user | 待复验 | 复验可替换为可见范围更大的成员 | 隔离浏览器验证原人复验与结论回传，接口验证拒绝替换和扩大权限 |
-| UAT-039 | 功能缺陷 | S2 | `/qa` | user | 待复验 | 保存的反馈进度链接显示结案前的状态 | 隔离浏览器验证点击链接和重新加载均读取结案结果 |
+| UAT-031 | 功能缺陷 | S1 | `/knowledge-repairs` | admin | 已修复 | 无需改资料的反馈无法正常结案 | 待补资料保留待办，确认合理拒答后结案并回传 |
+| UAT-032 | 功能缺陷 | S2 | `/knowledge-repairs` | admin | 已修复 | 复验成员撤权后仍可用旧复验关闭 | 撤权使旧复验无法关单，恢复权限后重新复验并结案 |
+| UAT-033 | 功能缺陷 | S1 | `/knowledge-repairs` | admin | 已修复 | 管理员无法通过列表找回第 26 条之后的待办 | 按空间和状态筛选，在第二页找回第 26 条工单 |
+| UAT-034 | 使用逻辑 | S2 | `/knowledge-repairs` | admin | 已修复 | 人工接手缺少具体疑点，重新排查覆盖原移交证据 | 生产真实 Agent 重排查保留疑点与原取证 |
+| UAT-035 | 功能缺陷 | S2 | `/qa` | user | 已修复 | 反馈入口容易丢失，进度在人工处理期间也会过期 | 窄屏可以从本人历史定位反馈，结案后保留 30 天 |
+| UAT-036 | 使用逻辑 | S2 | `/qa` | user | 已修复 | 自动核查失败或缺证且未移交时无后续动作 | 生产验证缺证后操作，隔离栈验证模型故障分支 |
+| UAT-037 | 使用逻辑 | S2 | `/knowledge-repairs`、`/release-center` | admin | 已修复 | 发布记录和修复工单没有关联 | 工单直达指定审批，发布后复验引用准确版本 |
+| UAT-038 | 功能缺陷 | S1 | `/knowledge-repairs`、`/qa` | admin、readonly、user | 已修复 | 复验可替换为可见范围更大的成员 | 复验绑定原只读反馈者，拒绝替换普通成员 |
+| UAT-039 | 功能缺陷 | S2 | `/qa` | user | 已修复 | 保存的反馈进度链接显示结案前的状态 | 原问答打开保存链接及重载均显示当前结案结论 |
 
 2026-09-09 已完成 D1 复验，旧九条不再处于「待复验」。UAT-001～016 于 2026-09-09 至 2026-09-11 关闭。UAT-017～020 于 2026-09-22 真实页面复验关闭，逐条证据见各条「复验」。
 
@@ -149,6 +149,10 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 ## 2026-12-31 疑难知识修复流程候选复验
 
 使用独立 Compose 项目 `ai-etl-knowledge-repair-test-workflow`、Web `127.0.0.1:3107`、API `127.0.0.1:8087`、专用账号和合成资料。浏览器通过真实 Web 和 API 完成管理员处置与用户回看，隔离接口和 PostgreSQL 测试覆盖状态转换和权限变化。线上 `:3100` 仍是审计基线，候选上线后复验。证据和复跑方法见 `artifacts/product-experience-acceptance/2026-12-31-knowledge-repair-workflow/`。
+
+## 2027-01-01 疑难知识修复生产复验
+
+在生产 HTTPS 使用两个合成测试租户和临时账号，通过真实 Chromium、Agent 和知识发布中心复验 UAT-031 至 UAT-039。模型故障与重试耗尽由候选隔离栈的故障注入覆盖。生产撤权、发布审批与政策校验均使用合成资料和仅属于测试租户的授权。 [生产验收证据](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/README.md)
 
 ## 明细
 
@@ -604,7 +608,7 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 
 - 类型：功能缺陷
 - 级别：S1
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`、`/qa`
 - 角色：admin、user
 - 复现：保存合法的 `no_issue` 诊断，直接关单。
@@ -614,12 +618,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：后端、前端
 - 建议：页面按确认的原因提供下一步。无需改资料时说明理由并结案，待审批时跟进对应审批，缺权威资料时联系责任人，问答错选资料时转交问答维护。需要修订资料时再进入发布和复验。
 - 候选复验（2026-12-31）：隔离浏览器验证缺权威资料时保留待办，确认合理拒答后可以说明理由并结案。取消确认时工单保持开放。反馈者可从历史打开结论。证据见候选目录 `admin-browser.json`。
+- 生产复验（2027-01-01）：普通成员提交合成疑点后，Agent 转管理员。选择待补权威资料时工单保持开放，确认合理拒答后说明原因并结案。反馈者从历史可查看理由。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/02-closed.png)
 
 ### UAT-032 复验成员撤权后仍可用旧复验关闭
 
 - 类型：功能缺陷
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`
 - 角色：admin
 - 复现：确认普通成员有空间查询权限，存入通过的复验记录，再撤销空间权限。确认该成员重新查询会被拒绝，然后用旧复验 ID 关单。
@@ -629,12 +634,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：后端
 - 建议：关单时核对成员状态、角色、空间及资料可见性。
 - 候选复验（2026-12-31）：隔离 PostgreSQL 的 `TestPostgresRepairLifecycle` 覆盖复验后撤销成员资格、修改角色和缩小资料权限，三种情况均要求重新复验。线上用专用测试账号复验。
+- 生产复验（2027-01-01）：移除原反馈者的合成空间权限后，旧复验关单返回 `409`，工单保持开放。反馈进度返回 `403`，历史隐藏这条反馈。恢复空间权限后生成新复验并关单，反馈者重新登录可查看结论。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/06-revoked-feedback.png)
 
 ### UAT-033 管理员无法找回首屏之外的待办
 
 - 类型：功能缺陷
 - 级别：S1
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`
 - 角色：admin
 - 复现：打开真实页面并查看列表请求。工单总数超过 25 条时，在新标签页查找按更新时间排在第 26 条之后的待办。
@@ -644,12 +650,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：前端、后端
 - 建议：默认显示待处理，提供筛选、分页和工单定位。
 - 候选复验（2026-12-31）：隔离浏览器通过空间筛选和下一页找回第 26 条记录，状态筛选和已结案直链有结果。证据见候选目录 `admin-browser.json`。
+- 生产复验（2027-01-01）：管理员在合成租户用空间筛选找到第二页的第 26 条待办，点开工单并重载成功。切换到已结案状态时显示对应记录，切回处理中后隐藏该结案记录。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/01-page-two.png)
 
 ### UAT-034 人工接手缺少具体疑点，重新排查覆盖原移交证据
 
 - 类型：使用逻辑
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`
 - 角色：admin
 - 复现：打开自动移交的工单并展开证据。源码复核场景为用户备注「问的是 A 型号，答复引用了 B 型号」，自动核查无法确认后转人工，管理员点击「重新排查」。
@@ -659,12 +666,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：产品、前端、后端
 - 建议：按权限保留可共享的具体疑点、原始移交证据和来源，另存重新排查的结果，提供可访问资料的链接。
 - 候选复验（2026-12-31）：隔离浏览器点击「重新排查」并刷新工单，页面保留具体疑点，分别展示问答反馈取证和后续 Agent 排查。工单接口返回的原取证与重新排查前一致。证据见候选目录 `supplemental-browser/results.json`。
+- 生产复验（2027-01-01）：自动移交携带具体疑点、原拒答和取证。重新排查后，工单页面呈现两次取证，接口核对原取证一致。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json)
 
 ### UAT-035 普通用户难以找回反馈进度
 
 - 类型：功能缺陷
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/qa`
 - 角色：user
 - 复现：提交合成反馈后停在原 URL，刷新或继续提问。对比两条状态相同的进度链接。
@@ -674,12 +682,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：前端、后端
 - 建议：提供本人反馈记录，显示问题、时间和状态。跟踪期限覆盖人工结案，并提示有效期。
 - 候选复验（2026-12-31）：隔离窄屏浏览器在继续提问、刷新后通过「我的回答反馈」进入两条记录，核对原问题、提交时间、待办进度和结案后 30 天有效期。证据见候选目录 `qa-feedback-browser-uat/results.json`。
+- 生产复验（2027-01-01）：390px 窄屏上，处理中可查看提交时间和保留期。回到问答并从「我的回答反馈」打开该记录，可以查看原问题、结案理由和结案后 30 天的查看期限。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/02-closed.png)
 
 ### UAT-036 自动核查失败或缺证且未移交时无后续动作
 
 - 类型：使用逻辑
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/qa`
 - 角色：user
 - 复现：在浏览器分别模拟 `failed` 和未移交的 `needs_review`。
@@ -689,12 +698,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：产品、前端、后端
 - 建议：为短时故障提供受控重试。受管空间提示是否移交及如何补充线索，个人空间提示核对资料或重新提问。
 - 候选复验（2026-12-31）：隔离 API 验证受管空间 Agent 重试后转人工，重复提交保持幂等。隔离浏览器验证个人空间证据不足和核查故障时都显示具体状态，并可返回输入框补充资料线索后重新提问。两条反馈都没有生成管理员工单。证据见候选目录 `qa-feedback.json` 和 `supplemental-browser/results.json`。
+- 生产复验（2027-01-01）：个人空间实际缺证反馈由真实 Agent 结束，确认未创建管理员工单。用户点击补充线索的操作后焦点到达问答输入框。模型故障和重试耗尽由隔离验收的故障注入覆盖。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/03-personal-next-step.png)
 
 ### UAT-037 发布记录和修复工单没有关联
 
 - 类型：使用逻辑
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`、`/release-center`
 - 角色：admin
 - 复现方案：准备一份与工单有关的待发布版本和另一份同空间的已发布文档。打开工单，查看「发布后复验」与「知识发布中心」的跳转。
@@ -704,12 +714,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：产品、前端、后端
 - 建议：将已有审批或修订目标关联到工单，从工单跟进发布状态，并以关联版本复验。
 - 候选复验（2026-12-31）：隔离浏览器将工单关联到指定申请，确认待审批时禁止复验，从工单直达申请并批准，返回后复验引用该申请的目标资料。证据见候选目录 `admin-browser.json`。
+- 生产复验（2027-01-01）：工单选择具体的合成发布申请，审批前复验返回 `409`。第二位管理员打开关联申请并批准。返回工单后复验引用同一申请的准确文档版本和索引代际。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/05-exact-verification.png)
 
 ### UAT-038 复验可替换为可见范围更大的成员
 
 - 类型：功能缺陷
 - 级别：S1
-- 状态：待复验
+- 状态：已修复
 - 页面：`/knowledge-repairs`、`/qa`
 - 角色：admin、readonly、user
 - 复现方案：只读成员对答复提出疑问。系统内另有可回答该问题的内部文档。管理员用能查询该文档的普通成员账号复验，并对照只读成员重新提问的结果。
@@ -719,12 +730,13 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：产品、前端、后端
 - 建议：用原提问者的可见范围复验，并让结案结果反映原问题是否已解决。向本人提供经过权限检查的结案理由与可见依据。
 - 候选复验（2026-12-31）：隔离浏览器验证使用原反馈者的账号和角色复验，并由本人从反馈历史打开结果。隔离 API 复验普通账号替换只读反馈者、只读反馈者被提升角色后引用内部资料，两种情况均被拒绝。证据见候选目录 `admin-browser.json`、`qa-feedback.json` 和 `qa-feedback-browser-uat/results.json`。
+- 生产复验（2027-01-01）：生产以原只读反馈者身份复验，尝试指定普通成员的请求返回 `400`。原反馈者重新登录能看到有效权限范围内的修复结论。角色提升分支由候选隔离 API 覆盖。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/07-published-resolution.png)
 
 ### UAT-039 保存的反馈进度链接显示结案前的状态
 
 - 类型：功能缺陷
 - 级别：S2
-- 状态：待复验
+- 状态：已修复
 - 页面：`/qa`
 - 角色：user
 - 复现方案：保留发起反馈的问答页，等待管理员结案，然后在原问答页点击「打开可保存的进度链接」。
@@ -734,6 +746,7 @@ UAT-001～005、007～009 使用现网页面复验通过，详见 `live-matrix/i
 - 归属：前端
 - 修复：保存链接独立读取当前进度，同一回答在链接页只显示一个进度面板。
 - 候选复验（2026-12-31）：Web `3074a0da3b03`、API `8198b7077476`。从原问答打开保存链接和重载都显示「维持原回答」或「证据不足，未能确认原回答」及可查看期限。撤销反馈者的空间访问后，接口返回 403，页面仅显示不可查看提示，历史隐藏该空间的反馈。证据见候选目录 `qa-feedback-original-final-browser/results.json`。
+- 生产复验（2027-01-01）：保留提交反馈的原问答页面，管理员结案后点击保存进度链接，首次打开与重载均显示最新理由和查看期限。 [结果](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/results.json) · [页面](../artifacts/product-experience-acceptance/2027-01-01-knowledge-repair-production/02-closed.png)
 
 ## 本轮未建单的缺口
 
